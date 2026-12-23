@@ -1,0 +1,14 @@
+# Rebuilt by build.ps1
+build/
+# Signing key: keep a private copy; never commit it
+keys/
+# Third-party APKs
+backup/
+# Pictures of the owner's own TV
+screenshots/
+TV UI revamp - social screenshots/
+*.zip
+*.apk
+__pycache__/
+# Notes about the owner's own home
+PRODUCT.md

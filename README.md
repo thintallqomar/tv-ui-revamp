@@ -1,0 +1,228 @@
+# TV UI revamp: a home screen and phone remote for generic Android TVs
+
+"Lounge" replaces the stock home screen on cheap CVTE / HiSilicon Android TVs without
+rooting, and serves an iPhone-friendly remote from the TV itself. This repository is also
+a [Claude Code](https://claude.com/claude-code) skill that sets it up and maintains it.
+
+Built and tested on one TV: board TP.SK529T.PB816A, Android 12. Other boards may need
+changes; `probe.ps1` checks yours and changes nothing.
+
+## Install the skill
+
+On Windows, in PowerShell:
+
+    git clone https://github.com/thintallqomar/tv-ui-revamp "$env:USERPROFILE\.claude\skills\tv-ui-revamp"
+
+Or choose Code, Download ZIP, and unzip it to that folder (so that `SKILL.md` is directly
+inside `tv-ui-revamp`). Restart Claude Code, then type `/tv-ui-revamp`.
+
+You also need the Android tools listed under "Build and install", and network debugging
+(ADB) turned on in the TV. Read the rules at the top of `SKILL.md` first: this changes the
+TV's home screen and can remove apps. Use it on your own TV, at your own risk. While ADB is
+on, anyone on your network may be able to control the TV, so turn it off when you finish.
+
+Your signing key is made on the first build, in `keys\`. Keep it, and never share it.
+
+## What it does
+
+- **Home:** your photos fill the background; time, greeting, date and weather on
+  the left; favourite apps as cards on the right; Apps, TV inputs, Wi-Fi and
+  Settings along the top; a QR code bottom right for sending photos.
+- **Light and dark:** dark after sunset, light after sunrise (times from the
+  weather forecast; 07:00 to 18:30 until the first forecast). The words over the
+  photo are white in both looks, as on the iPhone lock screen and Apple TV: dark
+  words would need the photo covered in white, which looks milky. By day the photo
+  is lifted a little (`sunlit()`: a dark photo's mid-tones on a curve, bright
+  photos left as they are, a touch of warmth), a lighter warm shade sits only
+  behind the words and is gone three quarters of the way across, the words get a
+  soft shadow, the top-bar buttons are light chips with dark icons (dark when
+  selected), and the app cards are warm white with their artwork set in. By night
+  the photo fades into a dark veil and the cards take their apps' colours. The top-bar button
+  after TV inputs steps through Automatic (half circle), Always light (sun) and
+  Always dark (moon); pref `look_mode`, default automatic. The shade behind the
+  words is set per photo so the text keeps WCAG contrast: 4.5:1 for small text,
+  3:1 for the top-bar icons.
+- **App cards:** a loop, centred on the screen's height (the words on the left sit higher). The selected card sits in the first place and the others
+  follow to its right; after the last app the first ones come round again. Each
+  card takes the colour of its app's banner, with white or dark text to suit.
+  Hold OK on a card to move or remove it. Each card's slide has its own animator,
+  separate from the focus lift, so fast presses never leave a card half-moved.
+  Apps installed later can be added once by package (`ADDED_LATER`; both TV Bro builds). `LABELS` renames a card when two apps share a name.
+- **Home button:** opens this screen. Hold it for Control Centre.
+- **Sources button** (`KEYCODE_KEY_SOURCE`, and `KEYCODE_TV_INPUT`): opens this
+  app's input list (HDMI, AV, aerial). Inputs play full screen in a see-through
+  screen; Back returns to Android and Home.
+- **TV setup button** (`KEYCODE_KEY_TVSETUP`): opens Control Centre.
+- **Photos:** on a phone on the same Wi-Fi, scan the QR code (or open the address
+  under it and enter the code). The page lists the **Wallpaper** album (behind
+  Home, folder `frame`) with a picker and a Remove button per photo, and sets how
+  often the photo changes: 1, 5 (default), 15 or 30 minutes, or 1 hour (pref
+  `slide_min`, endpoint `/settings`). Every photo fills the screen; it is cropped
+  around any faces found (`android.media.FaceDetector`), otherwise around its
+  centre (upper part for portrait photos). Photos are kept on the TV only, newest
+  60 per album.
+- **Phone app:** the same address is a web app made for the iPhone (Share, Add to
+  Home Screen runs it full screen). Three tabs:
+  - **Remote:** a touch pad (swipe moves, tap is OK), Back, Home, play/pause,
+    volume, the apps row, what is playing, Type (sends text to the text box on
+    screen), Mute, TV inputs, and Turn off (standby; turning on still needs the
+    remote, as the TV cannot wake over Wi-Fi).
+    Everything fits one screen without scrolling: the touch pad takes the height left over.
+  - **Photos** and **Settings** (look, name, birthday).
+
+  **Pointer** (button at the top of the Remote tab): for apps that draw their own
+  screen and ignore the arrows (Spotify). The phone moves a cursor drawn on the TV;
+  a tap presses the item under it, two fingers scroll the list under it. This
+  firmware cancels accessibility touch gestures, so the press goes to the item
+  itself (`Pointer.clickAt`); a screen that describes no items cannot be pressed. Spotify describes only its
+  top bar (Home, Search, Your Library, profile), so its tiles are chosen from the
+  Spotify app on the phone instead (Spotify Connect: pick the TV as the device).
+
+  Home shows the QR code and address only, not the code: the QR code carries it
+  and the phone app keeps it. A connected phone shows it under Settings.
+
+  On Home the phone's keys act like the remote. In other apps they move focus
+  through the accessibility service, so they work where the app uses normal
+  Android focus; apps that draw their own screen (some players and games) ignore
+  them, and the page says so. Real key injection needs a system app, so it is not
+  used. The routes are under `/api/` (`state`, `apps`, `icon`, `inputs`, and POST
+  `key`, `media`, `volume`, `launch`, `input`, `type`, `off`, `pointer`, `tap`,
+  `scroll`), each needing the code. Wrong codes are counted per phone: after 10, that phone
+  waits 1 minute, then 2, 4 ... up to an hour, so guessing never pays and one
+  device cannot lock out another. Only devices on the home network are answered.
+- **Name:** set on the phone page (pref `name`, endpoint `/settings?name=`); the
+  greeting becomes "Good morning," with the name on the next line. It never takes a third
+  line, which would run into the weather: one size fits the widest greeting, and a long
+  name makes it smaller (`setHeadline`).
+- **Birthday:** set on the phone page (day and month only, pref `birthday` as
+  `MM-DD`, endpoint `/settings?birthday=`). On that day the greeting reads "Happy
+  birthday".
+- **Testing the look:** `am start -n tv.lounge.home/.HomeActivity --es look day`
+  (or `night`, or `auto`) forces light or dark until the app restarts.
+- **Screensaver:** built but switched off (`SCREENSAVER = false` in
+  `HomeActivity`), as it did not render well enough. The code, the `show` album
+  and the lock-screen layout (date, clock, weather, now playing) are kept.
+- **Top bar:** Apps, TV inputs and the light/dark button on the left; Wi-Fi and Settings on the right.
+  One row sized to its content, so a selected button opens out and pushes the
+  others along rather than covering them. No Home button: you are already there.
+- **Wi-Fi status:** an icon beside Settings shows signal bars; selected, it names
+  the network and signal; with no internet the words stay on. OK opens Wi-Fi
+  settings.
+- **Weather:** approximate location from the internet connection (ipapi.co,
+  fallback ipwho.is), forecast from Open-Meteo. No accounts.
+- **Type:** Plus Jakarta Sans (SIL Open Font License, `assets/jakarta-OFL.txt`).
+
+## Why it works this way
+
+- The firmware sends Home straight to the stock launcher
+  (`CvteHomeManager.startTVOrHome`), whatever the default home app is. An
+  accessibility service (`KeyService`) sees keys first, so it takes Home, Sources
+  and TV setup. The stock launcher stays enabled: if the service is ever off, Home
+  still works, it just opens the stock screen. Disabling the stock launcher is
+  what made Home freeze before.
+- At power-on Android picks the home screen about 9 seconds before the user is
+  unlocked, and then only considers apps marked `directBootAware`. The stock
+  launcher is; `HomeActivity` now is too. Until the unlock it shows only the dark
+  backdrop (saved data cannot be read yet), then rebuilds itself.
+- Android removes an app's accessibility service from the enabled list whenever
+  the app is force-stopped (an update, `cmd package compile -f`, `am force-stop`).
+  Home then goes to the firmware: HDMI, then the stock screen. So `install.ps1`
+  compiles before it turns the service on, and grants `WRITE_SECURE_SETTINGS`
+  so `HomeActivity` turns the service back on each time it shows
+  (`KeyService.ensureEnabled`). Never force-stop Lounge when testing; use
+  `am start -n tv.lounge.home/.HomeActivity`.
+- Android waits only about 0.5 s for the service to answer a key, then hands it
+  to the firmware. Starting an activity inside `onKeyEvent` took longer than that
+  while Spotify played, so the firmware opened HDMI, took the sound, and the
+  music stopped. `onKeyEvent` now answers at once and opens screens just after
+  (`handler.post`). Backup: if the firmware's input screen still appears within
+  5 s of a Home press, the service switches back to Android and reopens Home.
+- The GPU is a Mali-450. Drawing the backdrop, two photos and three full-screen
+  veils took about 80 ms a frame, so card moves showed two or three frames (a
+  flash, no slide). They now sit in one hardware layer (redrawn only when the
+  photo or veil changes), each card is a hardware layer while it slides, the
+  window background is off, and the photo's slow zoom (`DRIFT`) is off. About
+  48 ms a frame now; measure with `dumpsys gfxinfo tv.lounge.home`.
+- `ADB` key events (`input keyevent HOME`) skip accessibility services, so they
+  go to the firmware. Test with `am start` instead.
+- `MediaListener` is a notification listener. Android shares what is playing
+  only with an allowed one; `install.ps1` allows it.
+- The firmware's memory manager (`com.hisilicon.rmservice`) force-stops apps,
+  Lounge and Spotify included, when a heavy app opens (TV Bro). That also drops
+  `KeyService` from the enabled list and stops the phone server. Android restarts
+  an allowed notification listener about a second later, so `MediaListener`
+  turns the service back on and restarts the server when it starts.
+- The firmware itself opens the stock launcher (or the last HDMI input) at
+  power-on, whatever the home app. So `KeyService` is `directBootAware` too: it
+  starts about a second before the screen lights, opens Home at once on a fresh
+  start, and Home switches the TV back to the Android source. `KeyService.onCreate` also
+  opens Home when the TV has been up for less than 2 minutes, before Android connects the
+  service, to close a short flash of the stock screen (not yet confirmed on a power cycle).
+- Switching the TV on, the firmware may still open the stock launcher before the
+  service runs. For 45 seconds after the service starts, and 20 seconds after
+  every screen-on, it checks what is on screen and replaces the stock launcher.
+- Input video is drawn on a hardware layer behind all apps. `TvActivity` is
+  see-through and switches inputs through the firmware's shared library
+  `cn.cvte.tv.api` (by reflection; optional).
+- The TV's "current input" answer can be stale, so the app tracks the input it
+  switched to (`input_on` in its settings) and switches back to the Android
+  source (13, "MEDIA") when leaving.
+- Files in `assets\` stay at the top level: the Windows `aapt2` writes paths in
+  sub-folders with a backslash, and Android then cannot find them.
+
+## Build and install
+
+Needs the Android tools in `%LOCALAPPDATA%\Android` (JDK 17, SDK platform 34,
+build-tools 34.0.0, platform-tools). No Gradle.
+
+    powershell -ExecutionPolicy Bypass -File probe.ps1 -Tv <tv-ip>     # checks the TV fits; changes nothing
+    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 63 -VersionName 4.43
+    powershell -ExecutionPolicy Bypass -File install.ps1 -Tv <tv-ip>
+    powershell -ExecutionPolicy Bypass -File tune.ps1 -Tv <tv-ip>      # keep-alive for Spotify, animations 0.5, compile apps
+
+`tune.ps1` force-stops the apps it compiles, so run it when nothing is playing.
+
+Raise the version code each build. `install.ps1` installs, compiles Lounge ahead
+of time (Home opens in about 0.8 s instead of 1.2 s), grants its permissions,
+turns on the Home button service and sets the default home. The app list loads
+on a background thread. The signing key is `keys\lounge.jks`; keep it, or updates will not install
+over the old version.
+
+## Tools
+
+- `tools\test-tv.ps1 -Tv <ip> -Code <code>`: checks the TV and remote, read-only. `-Full`
+  also presses keys, pauses music and switches inputs; it stops if the TV is in use.
+- `tools\mock-server.py`: the phone page with made-up data, no TV needed.
+- `tools\phone-shots.mjs`: pictures of the phone page at any size, and whether it scrolls.
+- `tools\demo.py`: `build\remote-demo.html`, a copy to share that talks to no TV.
+
+## Clean-up done on <tv-ip>
+
+- `debloat.ps1` removed for the TV's user: the third-party app store and its
+  pushed apps, a phone-remote server, a browser, weather, "cleaner" and ad
+  wallpaper apps, and the official YouTube app (it refuses to run on this
+  uncertified firmware). Undo with `debloat.ps1 -Tv <ip> -Restore`.
+- Removed the earlier launcher attempt `io.freemytv` (APK kept in `backup\`).
+- Installed SmartTube stable (official GitHub release) in place of YouTube.
+- Installed TV Bro 3.2.0, GeckoView build for armeabi-v7a (official GitHub
+  release, signer CN=Fedir Tsapana). It brings its own Firefox engine because the
+  TV's built-in WebView is version 91 from 2021.
+- Installed TV Bro Lite beside it (`com.phlox.tvwebbrowser`, same release, built without
+  that engine): much lighter, but it uses the old WebView, so for trusted sites only.
+- Spotify keeps playing in the background: on the Doze allowlist
+  (`cmd deviceidle whitelist +com.spotify.tv.android`), standby bucket `active`,
+  `RUN_ANY_IN_BACKGROUND` allowed. The bucket can drift back over time; set it
+  again if music stops after Home.
+- SmartTube, Spotify, Prime Video, TV Bro and Play Store compiled ahead of time
+  (`cmd package compile -m speed-profile -f`).
+- Window, transition and animator speeds all set to 0.5 (`settings put global
+  ..._scale 0.5`).
+- SmartTube tips for this TV: VP9 or AVC (never AV1; it has no hardware decoder
+  here), 720p cap, larger buffer.
+
+## Known limits
+
+- Widevine is Level 3 on this TV, so Netflix and Prime Video play in standard
+  definition at most. The Netflix TV app is only offered to certified TVs.
+- Debug access over the network is open with no prompt on this firmware. Turn
+  it off after changes (Factory menu, DEBUG).

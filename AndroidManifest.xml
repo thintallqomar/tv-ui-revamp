@@ -1,0 +1,96 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="tv.lounge.home">
+
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The Wi-Fi icon in the top bar: signal strength, and the network's name where Android allows it. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- The picture frame receives photos from phones on the home Wi-Fi. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Granted by install.ps1 (pm grant): lets Home switch its Home button handler back on
+         after Android turns it off, which it does whenever the app is force-stopped. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@drawable/icon"
+        android:banner="@drawable/banner"
+        android:theme="@style/Home"
+        android:allowBackup="false"
+        android:supportsRtl="true">
+
+        <!-- The home screen. Registered as a HOME activity so Android can pick it as the default.
+             directBootAware: at power-on Android chooses the home screen before the user is
+             unlocked, and then only considers apps that can run that early. Without this the
+             stock launcher wins the first few seconds. HomeActivity waits for the unlock
+             before it touches any saved data. -->
+        <activity
+            android:name=".HomeActivity"
+            android:directBootAware="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:stateNotNeeded="true"
+            android:excludeFromRecents="true"
+            android:clearTaskOnLaunch="true"
+            android:resumeWhilePausing="true"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- HDMI and other inputs, full screen. See-through so the input video shows. -->
+        <activity
+            android:name=".TvActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="tv.lounge.home.tv"
+            android:excludeFromRecents="true"
+            android:theme="@style/Tv"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode|density" />
+
+        <!-- Lets the slideshow show what is playing (song, artist, cover). It reads no
+             notifications; Android only hands media controls to an allowed listener. -->
+        <service
+            android:name=".MediaListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- The board maker's input-switching library, shared by the firmware. Optional. -->
+        <uses-library android:name="cn.cvte.tv.api" android:required="false" />
+
+        <!-- Catches the remote's Home button before the TV's own Home code runs
+             (that code always opens the stock launcher), and steps in if the
+             stock launcher's home screen appears anyway. -->
+        <service
+            android:name=".KeyService"
+            android:directBootAware="true"
+            android:exported="true"
+            android:label="@string/service_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/key_service" />
+        </service>
+    </application>
+</manifest>
+
+

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shown until photos arrive: a smoky dark room with a warm lamp glow. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:angle="315" android:startColor="#FF1E1C1A" android:endColor="#FF0B0B0B" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:centerX="0.78"
+                android:centerY="0.42"
+                android:gradientRadius="70%p"
+                android:startColor="#4D6B4A2E"
+                android:endColor="#006B4A2E" />
+        </shape>
+    </item>
+</layer-list>

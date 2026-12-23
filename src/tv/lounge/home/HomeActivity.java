@@ -1,0 +1,2329 @@
+package tv.lounge.home;
+
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.text.TextUtils;
+import android.text.format.DateFormat;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The home screen. Your photos fill the background; on the left the time, a
+ * greeting and the weather; on the right your favourite apps as cards; along
+ * the top a slim bar for Home, Apps, Photos, TV inputs and Settings; bottom
+ * right a code to scan for sending photos from a phone.
+ */
+public class HomeActivity extends Activity {
+
+    static final String EXTRA_CONTROL = "control_centre";
+    static final long SHOW_MS = 10_000;           // photo in the slideshow
+    static final long IDLE_MS = 5 * 60_000;       // untouched Home starts the slideshow
+    static final long WEATHER_MS = 30 * 60_000;
+    /** The clock slideshow (screensaver). Off for now: it did not look right on the TV. */
+    static final boolean SCREENSAVER = false;
+    /** Slow zoom on the photo behind Home. Off: too costly for this TV (see showSlide). */
+    static final boolean DRIFT = false;
+
+    // ---- Look. Change these to restyle the whole screen. ----
+    static final int WHITE = 0xFFFFFFFF;
+    static final int SOFT = 0xB8FFFFFF;          // secondary text
+    static final int FAINT = 0x8CFFFFFF;         // labels
+    static final int INK = 0xFF0A0A0B;           // the dark the photo fades into
+    static final int DARK_TEXT = 0xFF111111;
+    // Plus Jakarta Sans, variable weight (OFL, see assets/jakarta-OFL.txt). Kept at the top of
+    // assets: the Windows build tool writes sub-folder paths with a backslash.
+    static final String FONT = "jakarta.ttf";
+
+    // Card size and the gap between cards, in dp.
+    static final int CARD_W = 264, CARD_H = 304, CARD_GAP = 20;
+    // Room around the row so a raised card is never cut off.
+    static final int ROW_PAD_X = 20, ROW_PAD_Y = 30;
+
+    /** Keys the slideshow lets through untouched: volume and media controls. */
+    static final Set<Integer> PASS_THROUGH = new HashSet<>(Arrays.asList(
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_STOP,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_HEADSETHOOK));
+
+    /** First run only: these become the cards on Home, in this order, if installed. */
+    static final String[] DEFAULT_FAVOURITES = {
+            "org.smarttube.stable",               // YouTube for this TV (the official app refuses to run here)
+            "com.amazon.amazonvideo.livingroom",
+            "com.spotify.tv.android",
+            "com.rmedia.rplayer",
+            "com.cricfytv.sports",
+            "com.android.vending",
+    };
+
+    /** Put on Home once, at the end of the row, when first seen installed after the first run. */
+    static final String[] ADDED_LATER = {
+            "com.phlox.tvwebbrowser.gecko",       // TV Bro, the web browser
+            "com.phlox.tvwebbrowser",             // TV Bro's light build (the TV's own web engine)
+    };
+
+    /** Names shown instead of the app's own, where two apps share one. */
+    static final Map<String, String> LABELS = new HashMap<>();
+    static {
+        LABELS.put("com.phlox.tvwebbrowser", "TV Bro Lite");
+    }
+
+    static String label(String pkg, CharSequence own) {
+        String l = LABELS.get(pkg);
+        return l != null ? l : String.valueOf(own);
+    }
+
+    /** A short line under the app's name on its card. */
+    static final Map<String, String> BLURBS = new HashMap<>();
+    static {
+        BLURBS.put("org.smarttube.stable", "YouTube without the ads.");
+        BLURBS.put("com.google.android.youtube.tv", "Videos, music and live streams.");
+        BLURBS.put("com.amazon.amazonvideo.livingroom", "Films and series.");
+        BLURBS.put("com.spotify.tv.android", "Music and podcasts.");
+        BLURBS.put("com.android.vending", "Find more apps for the TV.");
+        BLURBS.put("com.cricfytv.sports", "Live sport.");
+        BLURBS.put("com.phlox.tvwebbrowser.gecko", "The web, made for the remote.");
+        BLURBS.put("com.phlox.tvwebbrowser", "The web, light and quick.");
+    }
+
+    /** Never shown. */
+    static final Set<String> HIDDEN = new HashSet<>(Arrays.asList(
+            "tv.lounge.home",
+            KeyService.STOCK_LAUNCHER,
+            "com.android.traceur",
+            "com.android.inputmethod.latin",
+            "io.freemytv"));
+
+    static final class App {
+        String pkg, label;
+        Drawable banner, icon;
+        int tint, edge;
+        Intent launch;
+    }
+
+    private final Map<String, App> apps = new LinkedHashMap<>();
+    private final List<String> favourites = new ArrayList<>();
+
+    /** Home while it is on screen, for the phone remote (Remote.java). */
+    static volatile HomeActivity front;
+    /** False while a dialog covers Home; its keys then go through the accessibility route. */
+    private volatile boolean windowFocused = true;
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        windowFocused = hasFocus;
+    }
+
+    /**
+     * A key from the phone remote while Home is on screen: handled exactly like the TV
+     * remote's, through this window's own key handling (cards, top bar, Control Centre).
+     */
+    static boolean remoteKey(final int code) {
+        final HomeActivity a = front;
+        if (a == null || !a.windowFocused) return false;
+        a.runOnUiThread(() -> {
+            long t = android.os.SystemClock.uptimeMillis();
+            boolean used = a.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0));
+            a.dispatchKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0));
+            if (used) return;
+            // A real key also gets Android's own focus step (from the cards up to the top bar,
+            // say), which happens outside dispatchKeyEvent. Do that step here.
+            int dir = code == KeyEvent.KEYCODE_DPAD_UP ? View.FOCUS_UP : code == KeyEvent.KEYCODE_DPAD_DOWN ? View.FOCUS_DOWN
+                    : code == KeyEvent.KEYCODE_DPAD_LEFT ? View.FOCUS_LEFT : code == KeyEvent.KEYCODE_DPAD_RIGHT ? View.FOCUS_RIGHT : 0;
+            if (dir == 0) return;
+            View f = a.getCurrentFocus();
+            View next = f == null ? null : f.focusSearch(dir);
+            if (next != null) next.requestFocus(dir);
+        });
+        return true;
+    }
+
+    /** The cards on Home, in order, for the app row on the phone. */
+    static List<String> homeCards(Context c) {
+        String s = c.getSharedPreferences("home", MODE_PRIVATE).getString("home_cards", "");
+        List<String> out = new ArrayList<>();
+        for (String p : s.split(",")) if (!p.trim().isEmpty()) out.add(p.trim());
+        return out;
+    }
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private SharedPreferences prefs;
+    private PhotoServer photos;
+
+    // Background: two layers that cross-fade. Each holds the photo and, for photos that
+    // are not wide like the screen, a soft blurred copy behind it so nothing is cropped.
+    static final class Slot { FrameLayout root; ImageView photo; ObjectAnimator drift; }
+
+    /**
+     * Light look, after the iPhone lock screen and Apple TV: the photo is never covered in
+     * white. By day it is lifted a little on a curve (black stays black, white stays white)
+     * and warmed a touch; the words stay white with a soft shadow, and the screen's own
+     * parts (top-bar buttons, app cards) turn light. Done once per photo, a row at a time,
+     * off the UI thread.
+     */
+    private static Bitmap sunlit(Bitmap b) {
+        Bitmap m = b.isMutable() ? b : b.copy(Bitmap.Config.ARGB_8888, true);
+        if (m == null) return b;
+        if (m != b) b.recycle();
+        int w = m.getWidth(), h = m.getHeight();
+        int[] row = new int[w];
+        // Lift only as much as this photo needs: a dark photo is brought up to a bright
+        // mid-tone, an already bright one is left almost as it is (lifting it washes it out).
+        long sum = 0;
+        int n = 0;
+        for (int y = 0; y < h; y += 8) {
+            m.getPixels(row, 0, w, 0, y, w, 1);
+            for (int x = 0; x < w; x += 8) {
+                int c = row[x];
+                sum += (((c >> 16) & 255) * 77 + ((c >> 8) & 255) * 151 + (c & 255) * 28) >> 8;
+                n++;
+            }
+        }
+        double mean = Math.max(0.04, Math.min(0.96, sum / (255.0 * Math.max(1, n))));
+        float gamma = (float) Math.max(0.8, Math.min(1.0, Math.log(0.5) / Math.log(mean)));
+        int[] lut = new int[256];
+        for (int i = 0; i < 256; i++) lut[i] = Math.round(255f * (float) Math.pow(i / 255f, gamma));
+        for (int y = 0; y < h; y++) {
+            m.getPixels(row, 0, w, 0, y, w, 1);
+            for (int x = 0; x < w; x++) {
+                int c = row[x];
+                int r = lut[(c >> 16) & 255], g = lut[(c >> 8) & 255], bl = lut[c & 255];
+                bl = (bl * 97) / 100; // warm; colour kept at full strength so it never looks milky
+                row[x] = 0xFF000000 | (Math.max(0, Math.min(255, r)) << 16)
+                        | (Math.max(0, Math.min(255, g)) << 8) | Math.max(0, Math.min(255, bl));
+            }
+            m.setPixels(row, 0, w, 0, y, w, 1);
+        }
+        return m;
+    }
+
+    private View leftCol, qrBoxView;
+
+    /** "Good morning" becomes "Good morning, Sam" when a name is set (setHeadline puts the name on its own line). */
+    private String withName(String greeting) {
+        String name = prefs == null ? "" : prefs.getString("name", "").trim();
+        return name.isEmpty() ? greeting : greeting + ", " + name;
+    }
+
+    private Slot slotA, slotB;
+    private boolean bgShowingA = true;
+    private View scrimSide, scrimBottom, scrimTop;
+    private TextView showHint;
+    private List<File> slides = new ArrayList<>();
+    private int slide;
+    private long lastInput = android.os.SystemClock.uptimeMillis();
+    private final android.util.SparseArray<Typeface> fonts = new android.util.SparseArray<>();
+
+    // Content
+    private FrameLayout ui;
+    private LinearLayout navRow;
+    private FrameLayout cardsRow;
+    private int currentCard;
+    private TextView timeLabel, timeText, headline, dateLine;
+    private LinearLayout weatherBox;
+    private View qrBox;
+    private ImageView qrImage;
+    private TextView qrCode;
+    private String qrFor;
+
+    // Overlays
+    private FrameLayout appsPanel;
+    private LinearLayout appsGrid;
+    private LinearLayout control;
+    private TextView controlTime;
+    private boolean ambient;
+
+    private String moving;
+    private ObjectAnimator wiggle;
+    private boolean appsDirty = true;
+    private boolean resumed;
+    private long weatherAt;
+    private Weather.Report weather;
+    private String city = "";
+
+    private final Runnable nextSlide = new Runnable() {
+        @Override public void run() {
+            if (slides.size() > 1) { slide = (slide + 1) % slides.size(); showSlide(); }
+            handler.postDelayed(this, slideMs());
+        }
+    };
+
+    /** Home left alone for a while turns into the photo slideshow. */
+    private final Runnable idleCheck = new Runnable() {
+        @Override public void run() {
+            boolean overlay = appsPanel.getVisibility() == View.VISIBLE || control.getVisibility() == View.VISIBLE;
+            if (SCREENSAVER && !ambient && !overlay && moving == null && !slides.isEmpty()
+                    && android.os.SystemClock.uptimeMillis() - lastInput >= IDLE_MS) {
+                startAmbient();
+            }
+            handler.postDelayed(this, 30_000);
+        }
+    };
+
+    /** Home's photo changes every few minutes: 5 unless chosen on the phone page (PhotoServer). */
+    private long slideMs() { return ambient ? SHOW_MS : PhotoServer.intervalMinutes(prefs) * 60_000L; }
+
+    // ---- Light and dark look. The words over the photo are white in both, as on the iPhone
+    // lock screen: dark words on a photo need it covered in white. Day (sunrise to sunset
+    // where the TV is): a lifted photo, a lighter warm shade only where the words need it,
+    // a soft shadow under the words, and light top-bar buttons and app cards. Night: the
+    // photo fades into a dark veil, and the cards take their apps' colours.
+    static final int DAY_CARD = 0xFFFAF8F5;       // the light cards by day: a warm white
+    static final int DAY_INK = 0xFF1D1A16;        // warm near-black on the light cards
+    static final int DAY_SHADE = 0xFF2A1F15;      // the shade behind the words by day: warm, not black
+    private boolean dayLook;
+    private int fg, fgSoft, fgFaint, pillInk, veil, barInk, barFill;
+
+    private void setLook(boolean day) {
+        dayLook = day;
+        fg = WHITE;
+        fgSoft = withAlpha(fg, 0.74f);
+        fgFaint = withAlpha(fg, 0.6f);
+        barInk = day ? DAY_INK : WHITE;           // a top-bar icon at rest
+        barFill = day ? DAY_INK : WHITE;          // a selected top-bar button
+        pillInk = day ? WHITE : DARK_TEXT;        // icon and words on a selected top-bar button
+        veil = day ? DAY_SHADE : INK;
+    }
+
+    /** At sunrise and sunset, rebuild Home in the other look (not while an overlay is open). */
+    private void checkLook() {
+        if (daytime() == dayLook || !resumed || ambient || moving != null
+                || appsPanel.getVisibility() == View.VISIBLE || control.getVisibility() == View.VISIBLE) return;
+        recreate();
+    }
+
+    private final BroadcastReceiver tick = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            checkLook();
+            updateTime();
+            if (System.currentTimeMillis() - weatherAt > WEATHER_MS) loadWeather();
+        }
+    };
+
+    private final BroadcastReceiver packagesChanged = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            appsDirty = true;
+            if (resumed) refresh();
+        }
+    };
+
+    // ================================================================== life cycle
+
+    // Power-on: Android shows the home screen a few seconds before the user is unlocked,
+    // and saved data cannot be read until then. Meanwhile we show only the dark backdrop.
+    private boolean waiting;
+    private final BroadcastReceiver unlocked = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { stopWaiting(); }
+    };
+
+    private static boolean isUnlocked(Context c) {
+        android.os.UserManager um = c.getSystemService(android.os.UserManager.class);
+        return um == null || um.isUserUnlocked();
+    }
+
+    private void waitForUnlock() {
+        waiting = true;
+        View v = new View(this);
+        v.setBackgroundResource(R.drawable.backdrop);
+        setContentView(v);
+        registerReceiver(unlocked, new IntentFilter(Intent.ACTION_USER_UNLOCKED));
+        if (isUnlocked(this)) handler.post(this::stopWaiting); // unlocked while we registered
+    }
+
+    private void stopWaiting() {
+        if (!waiting) return;
+        waiting = false;
+        try { unregisterReceiver(unlocked); } catch (IllegalArgumentException ignored) { }
+        recreate();
+    }
+
+    /**
+     * Testing only: force the light or dark look until the app restarts.
+     * adb shell am start -n tv.lounge.home/.HomeActivity --es look day   (or night, or auto)
+     */
+    static final String EXTRA_LOOK = "look";
+    private static volatile Boolean testLook;
+
+    private boolean daytime() {
+        Boolean t = testLook;
+        if (t != null) return t;
+        String mode = lookMode();
+        if (LOOK_LIGHT.equals(mode)) return true;
+        if (LOOK_DARK.equals(mode)) return false;
+        return Weather.isDaytime(this);
+    }
+
+    // ------------------------------------------------------------------ look button
+    // Top bar: automatic (follows sunrise and sunset), always light, or always dark.
+    // OK steps through them; the choice is kept (pref "look_mode").
+
+    static final String LOOK_AUTO = "auto", LOOK_LIGHT = "light", LOOK_DARK = "dark";
+    private LinearLayout lookPill;
+    /** Set before a look change rebuilds the screen, so the button keeps the focus. */
+    private static boolean refocusLook;
+
+    private String lookMode() {
+        String m = prefs == null ? LOOK_AUTO : prefs.getString("look_mode", LOOK_AUTO);
+        return LOOK_LIGHT.equals(m) || LOOK_DARK.equals(m) ? m : LOOK_AUTO;
+    }
+
+    private int lookIcon() {
+        String m = lookMode();
+        return LOOK_LIGHT.equals(m) ? R.drawable.ic_look_light
+                : LOOK_DARK.equals(m) ? R.drawable.ic_look_dark : R.drawable.ic_look_auto;
+    }
+
+    private String lookLabel() {
+        String m = lookMode();
+        return LOOK_LIGHT.equals(m) ? "Always light" : LOOK_DARK.equals(m) ? "Always dark" : "Light and dark: automatic";
+    }
+
+    private void nextLook() {
+        String m = lookMode();
+        String next = LOOK_AUTO.equals(m) ? LOOK_LIGHT : LOOK_LIGHT.equals(m) ? LOOK_DARK : LOOK_AUTO;
+        prefs.edit().putString("look_mode", next).apply();
+        testLook = null;
+        if (daytime() != dayLook) { refocusLook = true; recreate(); return; }
+        // Same look as now (for example Automatic by day, then Always light): just relabel.
+        ((ImageView) lookPill.getChildAt(0)).setImageResource(lookIcon());
+        ((TextView) lookPill.getChildAt(1)).setText(lookLabel());
+        lookPill.setContentDescription(lookLabel());
+    }
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        if (!isUnlocked(this)) { waitForUnlock(); return; }
+        prefs = getSharedPreferences("home", MODE_PRIVATE);
+        setLook(daytime());
+        city = prefs.getString("loc_city", "");
+        photos = PhotoServer.get(this);
+        setContentView(buildScreen());
+        // The screen paints its own backdrop; the window's would be one more full-screen pass.
+        getWindow().setBackgroundDrawable(null);
+
+        IntentFilter f = new IntentFilter();
+        f.addAction(Intent.ACTION_PACKAGE_ADDED);
+        f.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        f.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        f.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        f.addDataScheme("package");
+        registerReceiver(packagesChanged, f);
+        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_CONTROL, false)) {
+            handler.post(this::showControl);
+        }
+        // If the TV was left on an input (for example after a restart), put Android back on screen.
+        // The firmware may also power on straight into the last input (HDMI): on a fresh start
+        // always switch back, as if we had chosen that input ourselves.
+        final boolean freshStart = android.os.SystemClock.elapsedRealtime() < 180_000;
+        TvInputs.connect(getApplication(), () -> new Thread(() -> {
+            if (freshStart && prefs.getInt("input_on", -1) < 0) prefs.edit().putInt("input_on", 0).apply();
+            TvInputs.backToAndroid(prefs);
+        }, "input-check").start());
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (waiting) return;
+        resumed = true;
+        KeyService.ensureEnabled(this);
+        if (daytime() != dayLook) { recreate(); return; } // sun rose or set while away
+        KeyService.allowStock = false;
+        IntentFilter f = new IntentFilter(Intent.ACTION_TIME_TICK);
+        f.addAction(Intent.ACTION_TIME_CHANGED);
+        f.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        registerReceiver(tick, f);
+        updateTime();
+        if (appsDirty) refresh();
+        PhotoServer.listener = added -> runOnUiThread(() -> loadSlides(added));
+        // A new interval chosen on the phone: count from now with the new length.
+        PhotoServer.intervalChanged = () -> runOnUiThread(() -> {
+            handler.removeCallbacks(nextSlide);
+            handler.postDelayed(nextSlide, slideMs());
+        });
+        // Light, dark or automatic chosen on the phone.
+        PhotoServer.lookChanged = () -> runOnUiThread(() -> {
+            testLook = null;
+            if (daytime() != dayLook) { recreate(); return; }
+            if (lookPill != null) {
+                ((ImageView) lookPill.getChildAt(0)).setImageResource(lookIcon());
+                ((TextView) lookPill.getChildAt(1)).setText(lookLabel());
+                lookPill.setContentDescription(lookLabel());
+            }
+        });
+        front = this;
+        loadSlides(false);
+        updateQr();
+        handler.removeCallbacks(nextSlide);
+        handler.postDelayed(nextSlide, slideMs());
+        lastInput = android.os.SystemClock.uptimeMillis();
+        handler.removeCallbacks(idleCheck);
+        handler.postDelayed(idleCheck, 30_000);
+        handler.removeCallbacks(wifiCheck);
+        wifiCheck.run();
+        watchMedia();
+        if (System.currentTimeMillis() - weatherAt > WEATHER_MS) loadWeather();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (waiting) return;
+        resumed = false;
+        PhotoServer.listener = null;
+        PhotoServer.intervalChanged = null;
+        PhotoServer.lookChanged = null;
+        if (front == this) front = null;
+        handler.removeCallbacks(nextSlide);
+        handler.removeCallbacks(idleCheck);
+        handler.removeCallbacks(wifiCheck);
+        stopWatchingMedia();
+        try { unregisterReceiver(tick); } catch (IllegalArgumentException ignored) { }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        try { unregisterReceiver(unlocked); } catch (IllegalArgumentException ignored) { }
+        try { unregisterReceiver(packagesChanged); } catch (IllegalArgumentException ignored) { }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (waiting) return;
+        if (intent.hasExtra("greeting")) { // testing only, from adb: shown until the next minute
+            String said = String.valueOf(intent.getStringExtra("greeting"));
+            handler.postDelayed(() -> setHeadline(said), 500); // after onResume has set the real one
+            return;
+        }
+        if (intent.hasExtra(EXTRA_LOOK)) { // testing only, from adb
+            String l = intent.getStringExtra(EXTRA_LOOK);
+            testLook = "day".equals(l) ? Boolean.TRUE : "night".equals(l) ? Boolean.FALSE : null;
+            recreate();
+            return;
+        }
+        if (intent.getBooleanExtra(EXTRA_CONTROL, false)) { showControl(); return; }
+        // Home pressed while already home: close everything, back to the first card.
+        hideControl();
+        hideApps();
+        endAmbient();
+        stopMoving();
+        focusFirstCard();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (waiting) return;
+        if (ambient) { endAmbient(); return; }
+        if (control.getVisibility() == View.VISIBLE) { hideControl(); return; }
+        if (appsPanel.getVisibility() == View.VISIBLE) { hideApps(); return; }
+        if (moving != null) { stopMoving(); return; }
+        focusFirstCard();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        if (waiting) return super.dispatchKeyEvent(e);
+        lastInput = android.os.SystemClock.uptimeMillis();
+        // Slideshow: left and right step through the photos, OK offers to remove the
+        // one on screen, volume and play/pause work as usual, any other key brings Home back.
+        if (ambient && e.getKeyCode() != KeyEvent.KEYCODE_HOME) {
+            int k = e.getKeyCode();
+            if (PASS_THROUGH.contains(k)) return super.dispatchKeyEvent(e);
+            boolean step = k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT;
+            boolean ok = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER;
+            if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                if (step) stepSlide(k == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                return true;
+            }
+            if (e.getAction() == KeyEvent.ACTION_UP && !step) {
+                if (ok) photoOptions(); else endAmbient();
+            }
+            return true;
+        }
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getKeyCode() == KeyEvent.KEYCODE_MENU
+                && moving == null && control.getVisibility() != View.VISIBLE) {
+            showControl();
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    // ================================================================== layout
+
+    private int side, screenW, screenH;
+
+    private View buildScreen() {
+        screenW = getResources().getDisplayMetrics().widthPixels;
+        screenH = getResources().getDisplayMetrics().heightPixels;
+        side = dp(72);
+
+        FrameLayout root = new FrameLayout(this);
+        // The backdrop, photos and veils live in one hardware layer. This TV's graphics chip
+        // took about 80 ms a frame to draw them as five full-screen passes, so moving between
+        // cards showed only two or three frames (a flash, no slide). As one layer they are
+        // drawn once and reused while the cards move; only a photo change redraws them.
+        FrameLayout bg = new FrameLayout(this);
+        bg.setBackgroundResource(R.drawable.backdrop);
+        bg.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        root.addView(bg, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout backdropHolder = root;
+        root = bg; // the background views below go into the layer
+
+        slotA = slot();
+        slotB = slot();
+        root.addView(slotA.root, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(slotB.root, new FrameLayout.LayoutParams(-1, -1));
+        // The photo fades into the veil (dark at night, pale by day) where the words sit:
+        // strongest on the left, along the bottom, and under the top bar. How strong is
+        // worked out for each photo (see veilFor), so the words always stay readable.
+        scrimSide = new View(this);
+        sideVeil = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0, 0, 0});
+        scrimSide.setBackground(sideVeil);
+        root.addView(scrimSide, new FrameLayout.LayoutParams(-1, -1));
+        scrimBottom = new View(this);
+        bottomVeil = new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0, 0, 0});
+        scrimBottom.setBackground(bottomVeil);
+        root.addView(scrimBottom, new FrameLayout.LayoutParams(-1, (int) (screenH * 0.55f), Gravity.BOTTOM));
+        scrimTop = new View(this);
+        topVeil = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0, 0});
+        scrimTop.setBackground(topVeil);
+        root.addView(scrimTop, new FrameLayout.LayoutParams(-1, dp(180), Gravity.TOP));
+        applyVeil(veilNow);
+        root = backdropHolder; // everything from here on sits above the background layer
+        root.addView(buildLock(), new FrameLayout.LayoutParams(-1, -1));
+
+        // Slideshow help, shown for a few seconds when it starts.
+        showHint = text(16, SOFT, 500);
+        showHint.setText("Left and right to browse. OK to remove a photo. Back for Home.");
+        showHint.setAlpha(0f);
+        showHint.setShadowLayer(dp(8), 0, dp(1), 0x99000000);
+        FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        hlp.bottomMargin = dp(48);
+        hlp.rightMargin = dp(56);
+        root.addView(showHint, hlp);
+
+        FrameLayout content = new FrameLayout(this);
+        content.setClipChildren(false);
+        ui = content;
+        root.addView(content, new FrameLayout.LayoutParams(-1, -1));
+
+        // Top bar and its hairline.
+        navRow = new LinearLayout(this);
+        navRow.setOrientation(LinearLayout.HORIZONTAL);
+        navRow.setGravity(Gravity.CENTER_VERTICAL);
+        // The buttons sit in one row and take only the room they need, so the selected
+        // one opens out and pushes its neighbours along instead of covering them.
+        // Left: places. Right: Wi-Fi status and Settings. (No Home button: this is Home.)
+        appsPill = pill(R.drawable.ic_apps, "Apps", this::showApps);
+        addNav(appsPill);
+        if (SCREENSAVER) addNav(pill(R.drawable.ic_photos, "Photos", this::startAmbient));
+        addNav(pill(R.drawable.ic_inputs, "TV inputs", this::openInputs));
+        lookPill = pill(lookIcon(), lookLabel(), this::nextLook);
+        addNav(lookPill);
+        if (refocusLook) { refocusLook = false; handler.post(() -> lookPill.requestFocus()); }
+        navRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        wifiPill = pill(R.drawable.ic_wifi_3, "Wi-Fi", this::openWifi);
+        addNav(wifiPill);
+        addNav(pill(R.drawable.ic_settings, "Settings", this::openSettings));
+        FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(-1, dp(52), Gravity.TOP);
+        nlp.topMargin = dp(32);
+        nlp.leftMargin = side - dp(14);
+        nlp.rightMargin = side - dp(14);
+        content.addView(navRow, nlp);
+        View line = new View(this);
+        line.setBackgroundColor(withAlpha(fg, 0.2f));
+        FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(-1, Math.max(1, dp(1)), Gravity.TOP);
+        llp.topMargin = dp(96);
+        llp.leftMargin = side;
+        llp.rightMargin = side;
+        if (!dayLook) content.addView(line, llp); // by day the light buttons mark the bar instead
+
+        // The cards sit in the middle of the screen's height. The words on the left keep their own, higher place.
+        int middleTop = (screenH - dp(CARD_H)) / 2;
+
+        // Left: time, greeting, date.
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        timeLabel = text(15, fgFaint, 500);
+        timeText = text(30, fg, 500);
+        timeText.setFontFeatureSettings("tnum");
+        headline = text(MAX_HEAD, fg, 600);
+        headline.setLetterSpacing(-0.035f);
+        headline.setLineSpacing(0, 0.9f);
+        headline.setMaxLines(2);
+        headline.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        headline.setPadding(0, dp(30), 0, 0);
+        dateLine = text(22, fgSoft, 400);
+        dateLine.setPadding(0, dp(10), 0, 0);
+        left.addView(timeLabel);
+        left.addView(timeText);
+        left.addView(headline);
+        left.addView(dateLine);
+        FrameLayout.LayoutParams leftLp = new FrameLayout.LayoutParams((int) (screenW * 0.46f), -2, Gravity.TOP | Gravity.START);
+        leftLp.topMargin = dp(148);
+        leftLp.leftMargin = side;
+        content.addView(left, leftLp);
+        leftCol = left;
+
+        // Bottom left: weather.
+        weatherBox = new LinearLayout(this);
+        weatherBox.setOrientation(LinearLayout.HORIZONTAL);
+        weatherBox.setGravity(Gravity.BOTTOM);
+        FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        wlp.leftMargin = side;
+        wlp.bottomMargin = dp(52);
+        content.addView(weatherBox, wlp);
+
+        // Right: favourite apps as cards, running off the right edge.
+        // Carousel: the selected card always sits in the first place, the next cards follow
+        // to its right and run off the edge, and the row loops, so after the last app the
+        // first ones come round again. The cards are placed by hand in layoutCards().
+        int cardsLeft = (int) (screenW * 0.55f);
+        cardsRow = new FrameLayout(this);
+        cardsRow.setClipChildren(false);
+        cardsRow.setClipToPadding(false);
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(-1, dp(CARD_H) + 2 * dp(ROW_PAD_Y), Gravity.TOP);
+        clp.topMargin = middleTop - dp(ROW_PAD_Y);
+        clp.leftMargin = cardsLeft - dp(ROW_PAD_X);
+        content.addView(cardsRow, clp);
+
+        // Bottom right: scan to send photos.
+        qrBoxView = buildQrBox();
+        content.addView(qrBoxView, qrParams());
+        root.addView(buildApps(), new FrameLayout.LayoutParams(-1, -1));
+        root.addView(buildControl(), new FrameLayout.LayoutParams(dp(380), -1, Gravity.END));
+        return root;
+    }
+
+    // ================================================================== slideshow face
+
+    private FrameLayout lock;
+    private LinearLayout lockClock, nowCard;
+    private TextView lockDate, lockTime, lockTemp, lockSky, nowFrom, nowTitle, nowArtist;
+    private ImageView lockIcon, nowArt;
+
+    /**
+     * What the slideshow shows over the photos, like a tablet's lock screen: the date and
+     * a large clock at the top, the weather under it, and what is playing, bottom left.
+     */
+    private View buildLock() {
+        lock = new FrameLayout(this);
+        lock.setAlpha(0f);
+        lock.setVisibility(View.GONE);
+
+        // Light shade only where the words sit, so the photo stays the picture.
+        View top = new View(this);
+        top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{withAlpha(INK, 0.55f), withAlpha(INK, 0.35f), withAlpha(INK, 0f)}));
+        lock.addView(top, new FrameLayout.LayoutParams(-1, (int) (screenH * 0.68f), Gravity.TOP));
+        View bottom = new View(this);
+        bottom.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{withAlpha(INK, 0.55f), withAlpha(INK, 0f)}));
+        lock.addView(bottom, new FrameLayout.LayoutParams(-1, (int) (screenH * 0.38f), Gravity.BOTTOM));
+
+        lockClock = new LinearLayout(this);
+        lockClock.setOrientation(LinearLayout.VERTICAL);
+        lockClock.setGravity(Gravity.CENTER_HORIZONTAL);
+        lockDate = text(26, withAlpha(WHITE, 0.92f), 500);
+        lockDate.setShadowLayer(dp(10), 0, dp(1), 0x59000000);
+        lockTime = text(190, withAlpha(WHITE, 0.95f), 600);
+        lockTime.setFontFeatureSettings("tnum");
+        lockTime.setLetterSpacing(-0.03f);
+        lockTime.setShadowLayer(dp(28), 0, dp(2), 0x47000000);
+        // One line always. Android measures tightly spaced big text a little short, so give
+        // it room either side (equal, so it stays centred) rather than let "38" wrap away.
+        lockTime.setSingleLine(true);
+        lockTime.setGravity(Gravity.CENTER_HORIZONTAL);
+        lockTime.setPadding(0, dp(2), 0, 0);
+        LinearLayout sky = new LinearLayout(this);
+        sky.setOrientation(LinearLayout.HORIZONTAL);
+        sky.setGravity(Gravity.CENTER_VERTICAL);
+        lockIcon = new ImageView(this);
+        lockIcon.setColorFilter(WHITE);
+        lockTemp = text(26, WHITE, 600);
+        lockTemp.setShadowLayer(dp(10), 0, dp(1), 0x59000000);
+        lockSky = text(20, withAlpha(WHITE, 0.85f), 400);
+        lockSky.setShadowLayer(dp(10), 0, dp(1), 0x59000000);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        ilp.rightMargin = dp(10);
+        sky.addView(lockIcon, ilp);
+        sky.addView(lockTemp);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+        slp.leftMargin = dp(14);
+        sky.addView(lockSky, slp);
+        lockDate.setGravity(Gravity.CENTER_HORIZONTAL);
+        lockClock.addView(lockDate, new LinearLayout.LayoutParams(-1, -2));
+        // Full width, centred: big variable-font text is measured short at wrap size and clipped.
+        lockClock.addView(lockTime, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(-2, -2);
+        wlp.topMargin = dp(6);
+        lockClock.addView(sky, wlp);
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+        clp.topMargin = dp(56);
+        lock.addView(lockClock, clp);
+
+        // Now playing: a dark glass card with the cover, the song and the artist.
+        nowCard = new LinearLayout(this);
+        nowCard.setOrientation(LinearLayout.HORIZONTAL);
+        nowCard.setGravity(Gravity.CENTER_VERTICAL);
+        nowCard.setPadding(dp(14), dp(14), dp(26), dp(14));
+        GradientDrawable glass = new GradientDrawable();
+        glass.setColor(0xA6101012);
+        glass.setCornerRadius(dp(24));
+        glass.setStroke(Math.max(1, dp(1)), 0x26FFFFFF);
+        nowCard.setBackground(glass);
+        nowCard.setVisibility(View.GONE);
+        nowArt = new ImageView(this);
+        nowArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable artBg = new GradientDrawable();
+        artBg.setColor(0x33FFFFFF);
+        artBg.setCornerRadius(dp(14));
+        nowArt.setBackground(artBg);
+        nowArt.setClipToOutline(true);
+        nowCard.addView(nowArt, new LinearLayout.LayoutParams(dp(84), dp(84)));
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        nowFrom = text(14, FAINT, 500);
+        nowTitle = text(22, WHITE, 600);
+        nowTitle.setSingleLine(true);
+        nowTitle.setEllipsize(TextUtils.TruncateAt.END);
+        nowTitle.setPadding(0, dp(6), 0, 0);
+        nowArtist = text(17, SOFT, 400);
+        nowArtist.setSingleLine(true);
+        nowArtist.setEllipsize(TextUtils.TruncateAt.END);
+        nowArtist.setPadding(0, dp(4), 0, 0);
+        words.addView(nowFrom);
+        words.addView(nowTitle);
+        words.addView(nowArtist);
+        LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(dp(340), -2);
+        wl.leftMargin = dp(18);
+        nowCard.addView(words, wl);
+        FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        nlp.leftMargin = dp(56);
+        nlp.bottomMargin = dp(48);
+        lock.addView(nowCard, nlp);
+        return lock;
+    }
+
+    private void updateLockWeather() {
+        Weather.Report r = weather;
+        View row = (View) lockTemp.getParent();
+        if (r == null) { row.setVisibility(View.GONE); return; }
+        row.setVisibility(View.VISIBLE);
+        lockIcon.setImageResource(Weather.icon(r.code, r.day));
+        lockTemp.setText(r.temp + "°");
+        lockSky.setText(Weather.describe(r.code) + ", high " + r.high + "° low " + r.low + "°");
+    }
+
+    // ---- Now playing (any app that plays music or video in the background, like Spotify)
+
+    private android.media.session.MediaSessionManager sessions;
+    private android.media.session.MediaController player;
+
+    private final android.media.session.MediaController.Callback playerChanged =
+            new android.media.session.MediaController.Callback() {
+                @Override public void onPlaybackStateChanged(android.media.session.PlaybackState s) { showNowPlaying(); }
+                @Override public void onMetadataChanged(android.media.MediaMetadata m) { showNowPlaying(); }
+                @Override public void onSessionDestroyed() { pickPlayer(null); }
+            };
+
+    private final android.media.session.MediaSessionManager.OnActiveSessionsChangedListener sessionsChanged =
+            this::pickPlayer;
+
+    private void watchMedia() {
+        try {
+            sessions = getSystemService(android.media.session.MediaSessionManager.class);
+            ComponentName me = new ComponentName(this, MediaListener.class);
+            sessions.addOnActiveSessionsChangedListener(sessionsChanged, me, handler);
+            pickPlayer(sessions.getActiveSessions(me));
+        } catch (RuntimeException e) {
+            sessions = null; // listener not allowed (see install.ps1): no now-playing card
+        }
+    }
+
+    private void stopWatchingMedia() {
+        if (sessions != null) {
+            try { sessions.removeOnActiveSessionsChangedListener(sessionsChanged); } catch (RuntimeException ignored) { }
+        }
+        if (player != null) player.unregisterCallback(playerChanged);
+        player = null;
+    }
+
+    /** Follows the app that is playing; if none is, the most recent one that is paused. */
+    private void pickPlayer(List<android.media.session.MediaController> list) {
+        if (list == null && sessions != null) {
+            try { list = sessions.getActiveSessions(new ComponentName(this, MediaListener.class)); }
+            catch (RuntimeException e) { list = null; }
+        }
+        android.media.session.MediaController best = null;
+        if (list != null) {
+            for (android.media.session.MediaController c : list) {
+                android.media.session.PlaybackState s = c.getPlaybackState();
+                int st = s == null ? 0 : s.getState();
+                if (st == android.media.session.PlaybackState.STATE_PLAYING) { best = c; break; }
+                if (best == null && st == android.media.session.PlaybackState.STATE_PAUSED) best = c;
+            }
+        }
+        if (player != null) player.unregisterCallback(playerChanged);
+        player = best;
+        if (player != null) player.registerCallback(playerChanged, handler);
+        showNowPlaying();
+    }
+
+    private void showNowPlaying() {
+        if (nowCard == null) return;
+        android.media.MediaMetadata m = player == null ? null : player.getMetadata();
+        android.media.session.PlaybackState s = player == null ? null : player.getPlaybackState();
+        int st = s == null ? 0 : s.getState();
+        boolean show = m != null && (st == android.media.session.PlaybackState.STATE_PLAYING
+                || st == android.media.session.PlaybackState.STATE_PAUSED);
+        String title = show ? m.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) : null;
+        if (TextUtils.isEmpty(title) && show) title = m.getString(android.media.MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
+        if (TextUtils.isEmpty(title)) { nowCard.setVisibility(View.GONE); return; }
+        String artist = m.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+        if (TextUtils.isEmpty(artist)) artist = m.getString(android.media.MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
+        Bitmap art = m.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART);
+        if (art == null) art = m.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART);
+        if (art == null) art = m.getBitmap(android.media.MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+        String app = player.getPackageName();
+        App a = apps.get(app);
+        String from = a != null ? a.label : app;
+        nowFrom.setText((st == android.media.session.PlaybackState.STATE_PLAYING ? "Now playing on " : "Paused on ") + from);
+        nowTitle.setText(title);
+        nowArtist.setText(artist == null ? "" : artist);
+        nowArtist.setVisibility(TextUtils.isEmpty(artist) ? View.GONE : View.VISIBLE);
+        if (art != null) nowArt.setImageBitmap(art);
+        else if (a != null) nowArt.setImageDrawable(copy(a.icon));
+        else nowArt.setImageDrawable(null);
+        nowCard.setVisibility(View.VISIBLE);
+    }
+
+    private Slot slot() {
+        Slot s = new Slot();
+        s.root = new FrameLayout(this);
+        s.root.setAlpha(0f);
+        s.photo = new ImageView(this);
+        s.root.addView(s.photo, new FrameLayout.LayoutParams(-1, -1));
+        return s;
+    }
+
+    private void addNav(View pill) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        if (navRow.getChildCount() > 0) lp.leftMargin = dp(10);
+        navRow.addView(pill, lp);
+    }
+
+    /** A top-bar button: an icon that opens into a white pill with its name when selected. */
+    private LinearLayout pill(int icon, String label, Runnable action) {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(14), dp(9), dp(14), dp(9));
+        pill.setFocusable(true);
+        // By day each button is a light chip with a dark icon, like the cards, and turns dark
+        // when selected; at night it is just the icon, and turns white when selected.
+        final int rest = dayLook ? 0xF2FAF8F5 : Color.TRANSPARENT;
+        final GradientDrawable bg = new GradientDrawable();
+        bg.setColor(rest);
+        bg.setCornerRadius(dp(22));
+        pill.setBackground(bg);
+        if (dayLook) pill.setElevation(dp(2));
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(icon);
+        iv.setColorFilter(barInk);
+        iv.setAlpha(dayLook ? 1f : 0.8f);
+        pill.addView(iv, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        TextView name = text(16, barInk, "sans-serif-medium", Typeface.NORMAL); // no shadow: it sits on the chip
+        name.setText(label);
+        name.setPadding(dp(10), 0, dp(2), 0);
+        name.setVisibility(View.GONE);
+        pill.addView(name);
+        pill.setContentDescription(label);
+        pill.setOnFocusChangeListener((v, has) -> {
+            bg.setColor(has ? barFill : rest);
+            iv.setColorFilter(has ? pillInk : barInk);
+            iv.setAlpha(has || dayLook ? 1f : 0.8f);
+            // The Wi-Fi pill keeps its words showing while there is no internet.
+            boolean keep = pill == wifiPill && wifiAlert;
+            name.setTextColor(has ? pillInk : barInk);
+            name.setVisibility(has || keep ? View.VISIBLE : View.GONE);
+        });
+        pill.setOnClickListener(v -> action.run());
+        // Down from the top bar goes to the card in the first place, not the nearest one.
+        pill.setOnKeyListener((v, code, e) -> {
+            if (code != KeyEvent.KEYCODE_DPAD_DOWN || favourites.isEmpty()) return false;
+            if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                View c = cardsRow.getChildAt(Math.min(currentCard, favourites.size() - 1));
+                if (c != null) c.requestFocus();
+            }
+            return true;
+        });
+        return pill;
+    }
+
+    // ================================================================== Wi-Fi status
+
+    private LinearLayout wifiPill, appsPill;
+    private boolean wifiAlert;
+
+    private final Runnable wifiCheck = new Runnable() {
+        @Override public void run() {
+            updateWifi();
+            updateQr(); // the code appears as soon as the TV has a network address
+            handler.postDelayed(this, 5_000);
+        }
+    };
+
+    /** Top bar: signal bars, and in words when selected (always, when offline). */
+    private void updateWifi() {
+        if (wifiPill == null) return;
+        int icon;
+        String words;
+        boolean alert = false;
+        try {
+            android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+            android.net.Network n = cm.getActiveNetwork();
+            android.net.NetworkCapabilities nc = n == null ? null : cm.getNetworkCapabilities(n);
+            boolean online = nc != null && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            if (nc == null) {
+                icon = R.drawable.ic_wifi_off;
+                words = "Not connected";
+                alert = true;
+            } else if (nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                icon = R.drawable.ic_wifi_3;
+                words = online ? "Connected by cable" : "Cable connected, no internet";
+                alert = !online;
+            } else {
+                android.net.wifi.WifiManager wm = getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
+                android.net.wifi.WifiInfo info = wm.getConnectionInfo();
+                int max = Math.max(1, wm.getMaxSignalLevel());
+                int bars = Math.round(wm.calculateSignalLevel(info.getRssi()) * 3f / max);
+                icon = bars >= 3 ? R.drawable.ic_wifi_3 : bars == 2 ? R.drawable.ic_wifi_2
+                        : bars == 1 ? R.drawable.ic_wifi_1 : R.drawable.ic_wifi_0;
+                String ssid = info.getSSID();
+                if (ssid == null || ssid.contains("unknown ssid")) ssid = "Wi-Fi";
+                ssid = ssid.replace("\"", "");
+                String strength = bars >= 3 ? "strong signal" : bars == 2 ? "good signal"
+                        : bars == 1 ? "weak signal" : "very weak signal";
+                words = online ? ssid + ", " + strength : ssid + ", no internet";
+                alert = !online;
+            }
+        } catch (RuntimeException e) {
+            icon = R.drawable.ic_wifi_off;
+            words = "Network status unavailable";
+        }
+        ImageView iv = (ImageView) wifiPill.getChildAt(0);
+        TextView name = (TextView) wifiPill.getChildAt(1);
+        iv.setImageResource(icon);
+        name.setText(words);
+        wifiPill.setContentDescription(words);
+        wifiAlert = alert;
+        boolean has = wifiPill.hasFocus();
+        name.setTextColor(has ? pillInk : barInk);
+        name.setVisibility(has || alert ? View.VISIBLE : View.GONE);
+    }
+
+    private void openWifi() {
+        try {
+            startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException e) {
+            openSettings();
+        }
+    }
+
+    private View buildQrBox() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_photos);
+        icon.setColorFilter(fg);
+        icon.setAlpha(0.85f);
+        box.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        View rule = new View(this);
+        rule.setBackgroundColor(withAlpha(fg, 0.3f));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(Math.max(1, dp(1)), dp(40));
+        rlp.leftMargin = dp(16);
+        rlp.rightMargin = dp(16);
+        box.addView(rule, rlp);
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        TextView label = text(14, fgFaint, 500);
+        label.setText("Send photos from your phone");
+        qrCode = text(18, fg, 500);
+        qrCode.setPadding(0, dp(6), 0, 0);
+        words.addView(label);
+        words.addView(qrCode);
+        box.addView(words);
+        FrameLayout tile = new FrameLayout(this);
+        GradientDrawable tbg = new GradientDrawable();
+        tbg.setColor(WHITE);
+        tbg.setCornerRadius(dp(10));
+        tile.setBackground(tbg);
+        tile.setPadding(dp(5), dp(5), dp(5), dp(5));
+        qrImage = new ImageView(this);
+        qrImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        tile.addView(qrImage, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(104), dp(104));
+        tlp.leftMargin = dp(18);
+        box.addView(tile, tlp);
+        qrBox = box;
+        return box;
+    }
+
+    private FrameLayout.LayoutParams qrParams() {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        lp.rightMargin = side;
+        lp.bottomMargin = dp(44);
+        return lp;
+    }
+
+    // ================================================================== cards
+
+    /**
+     * One app card. The app's own artwork fills the card: its banner runs edge to edge
+     * along the bottom and the top takes the banner's own edge colour, so card and art
+     * read as one picture. Name and line sit on that colour in white or dark, whichever
+     * reads better.
+     */
+    private View card(App app, int index) {
+        int w = dp(CARD_W), h = dp(CARD_H);
+        FrameLayout card = new FrameLayout(this);
+        card.setFocusable(true);
+        card.setTag(app.pkg);
+        final boolean day = dayLook;
+        final GradientDrawable bg = new GradientDrawable();
+        // By day a light card with the app's artwork set into it; at night the card takes
+        // the colour of its artwork's edge, so the two run together.
+        bg.setColor(day ? DAY_CARD : app.edge);
+        bg.setCornerRadius(dp(22));
+        card.setBackground(bg);
+        card.setClipToOutline(true);
+        card.setElevation(dp(day ? 6 : 3));
+
+        boolean light = day || luminance(app.edge) > 0.45f;
+        int ink = day ? DAY_INK : light ? DARK_TEXT : WHITE;
+
+        // Artwork first, so the words and button sit over it.
+        ImageView img = new ImageView(this);
+        if (app.banner != null) {
+            img.setImageDrawable(copy(app.banner));
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            if (day) {
+                int m = dp(12), iw = w - 2 * m;
+                GradientDrawable round = new GradientDrawable();
+                round.setColor(app.edge);
+                round.setCornerRadius(dp(14));
+                img.setBackground(round);
+                img.setClipToOutline(true);
+                FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(iw, iw * 9 / 16, Gravity.BOTTOM | Gravity.START);
+                blp.leftMargin = m;
+                blp.bottomMargin = m;
+                card.addView(img, blp);
+            } else {
+                card.addView(img, new FrameLayout.LayoutParams(w, w * 9 / 16, Gravity.BOTTOM));
+            }
+        } else {
+            img.setImageDrawable(copy(app.icon));
+            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(dp(88), dp(88), Gravity.BOTTOM | Gravity.START);
+            ilp.leftMargin = dp(22);
+            ilp.bottomMargin = dp(26);
+            card.addView(img, ilp);
+        }
+
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(dp(24), dp(24), dp(24), 0);
+        TextView title = text(27, ink, 600);
+        title.setText(app.label);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setLetterSpacing(-0.015f);
+        title.setLineSpacing(0, 0.95f);
+        TextView blurb = text(15, withAlpha(ink, 0.72f), 400);
+        String b = BLURBS.get(app.pkg);
+        blurb.setText(b == null ? "Press OK to open." : b);
+        blurb.setMaxLines(2);
+        blurb.setLineSpacing(0, 1.15f);
+        blurb.setPadding(0, dp(8), 0, 0);
+        words.addView(title);
+        words.addView(blurb);
+        card.addView(words, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        // Round arrow button, bottom right.
+        FrameLayout arrow = new FrameLayout(this);
+        final GradientDrawable abtn = new GradientDrawable();
+        abtn.setShape(GradientDrawable.OVAL);
+        abtn.setColor(0x66000000);
+        abtn.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);
+        arrow.setBackground(abtn);
+        final ImageView arrowIcon = new ImageView(this);
+        arrowIcon.setImageResource(R.drawable.ic_arrow);
+        arrowIcon.setColorFilter(WHITE);
+        arrow.addView(arrowIcon, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        FrameLayout.LayoutParams arlp = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM | Gravity.END);
+        arlp.rightMargin = dp(16);
+        arlp.bottomMargin = dp(16);
+        card.addView(arrow, arlp);
+
+        // Edge and dimming on top of everything: unselected cards sit back a little.
+        final int dim = day ? 0x1F000000 : 0x47000000;
+        final int rim = day ? 0x14000000 : 0x1FFFFFFF;
+        final int ring = 0xE6FFFFFF;
+        final GradientDrawable edge = new GradientDrawable();
+        edge.setCornerRadius(dp(22));
+        edge.setColor(dim);
+        edge.setStroke(Math.max(1, dp(1)), rim);
+        card.setForeground(edge);
+
+        card.setOnFocusChangeListener((v, has) -> {
+            boolean isMoving = app.pkg.equals(moving);
+            edge.setColor(has ? Color.TRANSPARENT : dim);
+            edge.setStroke(has ? dp(day ? 3 : 2) : Math.max(1, dp(1)), has ? (isMoving ? 0xFFF5B54A : ring) : rim);
+            abtn.setColor(has ? WHITE : 0x66000000);
+            abtn.setStroke(Math.max(1, dp(1)), has ? WHITE : 0x40FFFFFF);
+            arrowIcon.setColorFilter(has ? DARK_TEXT : WHITE);
+            float s = has ? 1.06f : 1f;
+            v.animate().scaleX(s).scaleY(s).translationZ(has ? dp(20) : 0)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(2f))
+                    .setDuration(220).start();
+            if (has) slideTo(favourites.indexOf(app.pkg));
+        });
+        card.setOnClickListener(v -> {
+            if (moving != null) { stopMoving(); return; }
+            launch(app);
+        });
+        card.setOnLongClickListener(v -> {
+            if (moving == null) showCardOptions(app);
+            return true;
+        });
+        card.setOnKeyListener((v, code, e) -> onCardKey(app, code, e));
+        card.setContentDescription(app.label);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, h, Gravity.TOP | Gravity.START);
+        lp.leftMargin = dp(ROW_PAD_X);
+        lp.topMargin = dp(ROW_PAD_Y);
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    /**
+     * Places every card by its distance from the selected one: the selected card in the
+     * first place, the next ones to its right (wrapping round the list), and the one
+     * before it just off to the left, faded out, ready to slide back in.
+     */
+    private void layoutCards(int focus, boolean animate) {
+        int n = favourites.size();
+        if (n == 0 || cardsRow.getChildCount() < n) return;
+        currentCard = focus;
+        float step = dp(CARD_W) + dp(CARD_GAP);
+        for (int i = 0; i < n; i++) {
+            View c = cardsRow.getChildAt(i);
+            int off = (i - focus + n) % n;
+            if (off == n - 1 && n > 2) off = -1;
+            float x = off * step;
+            float a = off < 0 ? 0f : 1f;
+            boolean jump = Math.abs(x - c.getTranslationX()) > 2.5f * step; // wrapping to the far end
+            // The slide has its own animation: the card's own animate() is for the lift on
+            // focus, and sharing it made each cancel the other, leaving cards out of place.
+            android.animation.Animator old = cardSlides.remove(c);
+            if (old != null) old.cancel();
+            android.animation.Animator anim = null;
+            if (!animate || jump) {
+                c.setTranslationX(x);
+                c.setAlpha(jump && a > 0 ? 0f : a);
+                if (jump && a > 0) anim = ObjectAnimator.ofFloat(c, View.ALPHA, 0f, 1f).setDuration(320);
+            } else {
+                android.animation.AnimatorSet set = new android.animation.AnimatorSet();
+                // The card leaving to the left fades out quickly, so it does not linger as a
+                // ghost over the greeting; the slide itself takes longer. (Durations are halved
+                // again by the TV's animation speed, set to 0.5.)
+                ObjectAnimator slide = ObjectAnimator.ofFloat(c, View.TRANSLATION_X, x);
+                slide.setDuration(560);
+                ObjectAnimator fade = ObjectAnimator.ofFloat(c, View.ALPHA, a);
+                fade.setDuration(a < c.getAlpha() ? 180 : 560);
+                set.playTogether(slide, fade);
+                set.setInterpolator(new android.view.animation.DecelerateInterpolator(2.2f));
+                // While it slides, the card is drawn once into a layer and moved as a picture:
+                // redrawing every card's banner each frame was too much for this TV.
+                final View card = c;
+                set.addListener(new android.animation.AnimatorListenerAdapter() {
+                    @Override public void onAnimationStart(android.animation.Animator a) {
+                        card.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                    }
+                    @Override public void onAnimationEnd(android.animation.Animator a) {
+                        card.setLayerType(View.LAYER_TYPE_NONE, null);
+                    }
+                });
+                anim = set;
+            }
+            if (anim != null) { cardSlides.put(c, anim); anim.start(); }
+        }
+    }
+
+    /** Each card's running slide, kept apart from its lift (see layoutCards). */
+    private final Map<View, android.animation.Animator> cardSlides = new HashMap<>();
+
+    private void buildCards(String focusPkg) {
+        for (android.animation.Animator a : cardSlides.values()) a.cancel();
+        cardSlides.clear();
+        cardsRow.removeAllViews();
+        for (int i = 0; i < favourites.size(); i++) cardsRow.addView(card(apps.get(favourites.get(i)), i));
+        if (favourites.isEmpty()) {
+            TextView empty = text(18, fgSoft, "sans-serif", Typeface.NORMAL);
+            empty.setText("Open Apps at the top and hold OK on an app to put it here.");
+            empty.setMaxWidth(dp(420));
+            cardsRow.addView(empty);
+        }
+        View target = focusPkg == null ? null : findCard(focusPkg);
+        if (target == null && !favourites.isEmpty()) target = cardsRow.getChildAt(0);
+        if (target != null) layoutCards(cardsRow.indexOfChild(target), false);
+        if (target != null && appsPanel.getVisibility() != View.VISIBLE && control.getVisibility() != View.VISIBLE
+                && (lookPill == null || !lookPill.hasFocus())) {
+            target.requestFocus();
+        }
+    }
+
+    private View findCard(String pkg) {
+        int i = favourites.indexOf(pkg);
+        return i < 0 ? null : cardsRow.getChildAt(i);
+    }
+
+    private void focusFirstCard() {
+        if (!favourites.isEmpty() && cardsRow.getChildCount() > 0) cardsRow.getChildAt(0).requestFocus();
+        else appsPill.requestFocus();
+    }
+
+    private void showCardOptions(App app) {
+        options(app.label,
+                new String[]{"Move", "Remove from Home", "App info"},
+                new Runnable[]{
+                        () -> startMoving(app),
+                        () -> { favourites.remove(app.pkg); saveFavourites(); buildCards(null); buildAppsGrid(); },
+                        () -> appInfo(app.pkg)});
+    }
+
+    private void startMoving(App app) {
+        moving = app.pkg;
+        View c = findCard(app.pkg);
+        if (c == null) return;
+        c.requestFocus();
+        startWiggle(c);
+    }
+
+    private void startWiggle(View v) {
+        if (wiggle != null) wiggle.cancel();
+        wiggle = ObjectAnimator.ofFloat(v, View.ROTATION, -1.2f, 1.2f);
+        wiggle.setDuration(130);
+        wiggle.setRepeatMode(ValueAnimator.REVERSE);
+        wiggle.setRepeatCount(ValueAnimator.INFINITE);
+        wiggle.start();
+    }
+
+    private void stopMoving() {
+        if (moving == null) return;
+        if (wiggle != null) { wiggle.cancel(); wiggle = null; }
+        String pkg = moving;
+        moving = null;
+        saveFavourites();
+        buildCards(pkg);
+    }
+
+    /** Brings card `index` to the first place; the rest follow round the loop. */
+    private void slideTo(int index) {
+        if (index < 0 || index == currentCard && cardsRow.getChildAt(index) != null
+                && cardsRow.getChildAt(index).getTranslationX() == 0f) return;
+        layoutCards(index, true);
+    }
+
+    private boolean onCardKey(App app, int code, KeyEvent e) {
+        if (moving == null) {
+            // Left and right step through the cards and wrap around at both ends.
+            if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+            if (e.getAction() != KeyEvent.ACTION_DOWN) return true;
+            int n = favourites.size();
+            if (n < 2) return true;
+            int i = favourites.indexOf(app.pkg);
+            int j = (i + (code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1) + n) % n;
+            View next = cardsRow.getChildAt(j);
+            if (next != null) next.requestFocus();
+            return true;
+        }
+        if (!moving.equals(app.pkg)) return false;
+        if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN) return true;
+        if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+        if (e.getAction() != KeyEvent.ACTION_DOWN) return true;
+        int i = favourites.indexOf(app.pkg);
+        int j = i + (code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+        if (j >= 0 && j < favourites.size()) {
+            Collections.swap(favourites, i, j);
+            if (wiggle != null) { wiggle.cancel(); wiggle = null; }
+            buildCards(app.pkg);
+            View c = findCard(app.pkg);
+            if (c != null) startWiggle(c);
+        }
+        return true;
+    }
+
+    // ================================================================== all apps
+
+    private View buildApps() {
+        appsPanel = new FrameLayout(this);
+        appsPanel.setBackgroundColor(0xF20C0C0C);
+        appsPanel.setVisibility(View.GONE);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipChildren(false);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(side, dp(52), side, dp(60));
+        col.setClipChildren(false);
+        col.setClipToPadding(false);
+        TextView title = text(40, WHITE, "sans-serif", Typeface.BOLD);
+        title.setText("All apps");
+        TextView hint = text(16, SOFT, "sans-serif", Typeface.NORMAL);
+        hint.setText("Hold OK on an app to put it on Home, or to delete it.");
+        hint.setPadding(0, dp(6), 0, dp(26));
+        col.addView(title);
+        col.addView(hint);
+        appsGrid = new LinearLayout(this);
+        appsGrid.setOrientation(LinearLayout.VERTICAL);
+        appsGrid.setClipChildren(false);
+        appsGrid.setClipToPadding(false);
+        col.addView(appsGrid);
+        scroll.addView(col);
+        appsPanel.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        return appsPanel;
+    }
+
+    private void buildAppsGrid() {
+        appsGrid.removeAllViews();
+        int cols = 6, gap = dp(24);
+        int w = (screenW - 2 * side - (cols - 1) * gap) / cols;
+        int h = w * 9 / 16;
+        List<App> all = new ArrayList<>(apps.values());
+        Collections.sort(all, (x, y) -> x.label.compareToIgnoreCase(y.label));
+        LinearLayout row = null;
+        for (int i = 0; i < all.size(); i++) {
+            if (i % cols == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setClipChildren(false);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                rlp.bottomMargin = dp(18);
+                appsGrid.addView(row, rlp);
+            }
+            View t = appTile(all.get(i), w, h);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, -2);
+            if (i % cols != 0) lp.leftMargin = gap;
+            row.addView(t, lp);
+        }
+    }
+
+    private View appTile(App app, int w, int h) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setClipChildren(false);
+        FrameLayout card = new FrameLayout(this);
+        card.setFocusable(true);
+        card.setTag(app.pkg);
+        card.setClipToOutline(true);
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{lighten(app.tint, 0.15f), app.tint});
+        bg.setCornerRadius(dp(12));
+        card.setBackground(bg);
+        final GradientDrawable ring = new GradientDrawable();
+        ring.setCornerRadius(dp(12));
+        ring.setStroke(dp(3), Color.TRANSPARENT);
+        card.setForeground(ring);
+        ImageView img = new ImageView(this);
+        if (app.banner != null) {
+            img.setImageDrawable(copy(app.banner));
+            img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            card.addView(img, new FrameLayout.LayoutParams(-1, -1));
+        } else {
+            img.setImageDrawable(copy(app.icon));
+            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            int s = (int) (h * 0.55f);
+            card.addView(img, new FrameLayout.LayoutParams(s, s, Gravity.CENTER));
+        }
+        box.addView(card, new LinearLayout.LayoutParams(w, h));
+        TextView name = text(15, SOFT, "sans-serif-medium", Typeface.NORMAL);
+        name.setText(favourites.contains(app.pkg) ? app.label + "  (on Home)" : app.label);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setPadding(dp(2), dp(8), dp(2), 0);
+        box.addView(name);
+        card.setOnFocusChangeListener((v, has) -> {
+            ring.setStroke(dp(3), has ? WHITE : Color.TRANSPARENT);
+            float s = has ? 1.08f : 1f;
+            v.animate().scaleX(s).scaleY(s).translationZ(has ? dp(10) : 0).setDuration(140).start();
+            name.setTextColor(has ? WHITE : SOFT);
+        });
+        card.setOnClickListener(v -> launch(app));
+        card.setOnLongClickListener(v -> { showAppOptions(app); return true; });
+        card.setContentDescription(app.label);
+        return box;
+    }
+
+    private void showAppOptions(App app) {
+        boolean onHome = favourites.contains(app.pkg);
+        options(app.label,
+                new String[]{onHome ? "Remove from Home" : "Put on Home", "App info", "Delete app"},
+                new Runnable[]{
+                        () -> {
+                            if (onHome) favourites.remove(app.pkg); else favourites.add(app.pkg);
+                            saveFavourites();
+                            buildCards(null);
+                            buildAppsGrid();
+                            View t = appsGrid.findViewWithTag(app.pkg);
+                            if (t != null) t.requestFocus();
+                        },
+                        () -> appInfo(app.pkg),
+                        () -> {
+                            try {
+                                startActivity(new Intent(Intent.ACTION_DELETE, Uri.fromParts("package", app.pkg, null))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                            } catch (RuntimeException ignored) { }
+                        }});
+    }
+
+    private void showApps() {
+        buildAppsGrid();
+        appsPanel.setAlpha(0f);
+        appsPanel.setVisibility(View.VISIBLE);
+        appsPanel.animate().alpha(1f).setDuration(200).start();
+        ui.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        View first = firstFocusable(appsGrid);
+        if (first != null) first.requestFocus();
+    }
+
+    private void hideApps() {
+        if (appsPanel.getVisibility() != View.VISIBLE) return;
+        appsPanel.animate().alpha(0f).setDuration(160).withEndAction(() -> appsPanel.setVisibility(View.GONE)).start();
+        ui.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        appsPill.requestFocus();
+    }
+
+    private static View firstFocusable(ViewGroup g) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View c = g.getChildAt(i);
+            if (c.isFocusable()) return c;
+            if (c instanceof ViewGroup) {
+                View f = firstFocusable((ViewGroup) c);
+                if (f != null) return f;
+            }
+        }
+        return null;
+    }
+
+    // ================================================================== Control Centre
+
+    private View buildControl() {
+        control = new LinearLayout(this);
+        control.setOrientation(LinearLayout.VERTICAL);
+        control.setPadding(dp(28), dp(40), dp(28), dp(28));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xF21A1A1A);
+        bg.setCornerRadius(dp(28));
+        control.setBackground(bg);
+        control.setVisibility(View.GONE);
+        control.setElevation(dp(24));
+        controlTime = text(44, WHITE, "sans-serif", Typeface.BOLD);
+        controlTime.setPadding(0, 0, 0, dp(26));
+        control.addView(controlTime);
+        addControlButton("TV inputs", this::openInputs);
+        if (SCREENSAVER) addControlButton("Photos", this::startAmbient);
+        addControlButton("Settings", this::openSettings);
+        addControlButton("Screen share", () -> openPackage("com.hisilicon.miracast"));
+        addControlButton("Close", () -> { });
+        return control;
+    }
+
+    private void addControlButton(String label, Runnable action) {
+        TextView b = text(19, WHITE, "sans-serif-medium", Typeface.NORMAL);
+        b.setText(label);
+        b.setPadding(dp(22), dp(16), dp(22), dp(16));
+        b.setFocusable(true);
+        b.setId(View.generateViewId());
+        final GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0x1FFFFFFF);
+        bg.setCornerRadius(dp(16));
+        b.setBackground(bg);
+        b.setOnFocusChangeListener((v, has) -> {
+            bg.setColor(has ? WHITE : 0x1FFFFFFF);
+            b.setTextColor(has ? DARK_TEXT : WHITE);
+        });
+        b.setOnClickListener(v -> { hideControl(); action.run(); });
+        b.setNextFocusLeftId(b.getId());
+        b.setNextFocusRightId(b.getId());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(12);
+        control.addView(b, lp);
+    }
+
+    private void showControl() {
+        endAmbient();
+        updateTime();
+        control.setVisibility(View.VISIBLE);
+        control.setTranslationX(dp(400));
+        control.animate().translationX(0).setDuration(220).start();
+        ui.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        appsPanel.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        control.getChildAt(1).requestFocus();
+    }
+
+    private void hideControl() {
+        if (control.getVisibility() != View.VISIBLE) return;
+        control.animate().translationX(dp(400)).setDuration(180)
+                .withEndAction(() -> control.setVisibility(View.GONE)).start();
+        appsPanel.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        if (appsPanel.getVisibility() == View.VISIBLE) {
+            View f = firstFocusable(appsGrid);
+            if (f != null) f.requestFocus();
+        } else {
+            ui.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+            focusFirstCard();
+        }
+    }
+
+    // ================================================================== photos
+
+    /**
+     * Home shows the wallpaper album; the slideshow shows the screensaver album. Each
+     * falls back to the other while it is empty, so neither is ever blank.
+     */
+    private List<File> albumNow() {
+        String first = ambient ? PhotoServer.SHOW : PhotoServer.HOME;
+        String other = ambient ? PhotoServer.HOME : PhotoServer.SHOW;
+        List<File> list = photos.photos(first);
+        return list.isEmpty() ? photos.photos(other) : list;
+    }
+
+    private void loadSlides(boolean justArrived) {
+        String current = slides.isEmpty() ? null : slides.get(Math.min(slide, slides.size() - 1)).getPath();
+        slides = albumNow();
+        if (slides.isEmpty()) {
+            slotA.root.animate().alpha(0f).setDuration(400).start();
+            slotB.root.animate().alpha(0f).setDuration(400).start();
+            if (ambient) endAmbient();
+            return;
+        }
+        int before = slide;
+        slide = 0;
+        if (!justArrived && current != null) {
+            for (int i = 0; i < slides.size(); i++) if (slides.get(i).getPath().equals(current)) { slide = i; return; }
+            slide = Math.min(before, slides.size() - 1); // the photo on screen was removed: show the next one
+        }
+        showSlide();
+        handler.removeCallbacks(nextSlide);
+        handler.postDelayed(nextSlide, slideMs());
+    }
+
+    private void stepSlide(int by) {
+        if (slides.size() < 2) return;
+        slide = (slide + by + slides.size()) % slides.size();
+        showSlide();
+        handler.removeCallbacks(nextSlide);
+        handler.postDelayed(nextSlide, slideMs());
+    }
+
+    /**
+     * Shows the current photo, filling the whole screen: no bars, no blurred edges. A
+     * photo that is not screen-shaped (portrait, square, panorama) is cropped around the
+     * faces in it, or, with no faces found, around its upper part, where people usually are.
+     */
+    private void showSlide() {
+        if (slides.isEmpty()) return;
+        final File file = slides.get(slide);
+        new Thread(() -> {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getPath(), o);
+            if (o.outWidth <= 0 || o.outHeight <= 0) return;
+            // Decode no larger than it will be shown.
+            float cover = Math.max(screenW / (float) o.outWidth, screenH / (float) o.outHeight);
+            o.inJustDecodeBounds = false;
+            o.inSampleSize = 1;
+            while (o.inSampleSize * 2 * cover <= 1f) o.inSampleSize *= 2;
+            final boolean day = dayLook;
+            o.inMutable = day; // graded in place by day
+            Bitmap decoded = BitmapFactory.decodeFile(file.getPath(), o);
+            if (decoded == null) return;
+            final android.graphics.Matrix fit = coverMatrix(decoded);
+            final Bitmap bmp = day ? sunlit(decoded) : decoded;
+            final float[] veilTo = veilFor(bmp, fit); // measured on what is shown
+            runOnUiThread(() -> {
+                if (!ambient) animateVeil(veilTo);
+                Slot in = bgShowingA ? slotB : slotA;
+                Slot out = bgShowingA ? slotA : slotB;
+                bgShowingA = !bgShowingA;
+                in.photo.setScaleType(ImageView.ScaleType.MATRIX);
+                in.photo.setImageBitmap(bmp);
+                in.photo.setImageMatrix(fit);
+                // The new photo draws above the old one; both stay behind everything else.
+                in.root.setTranslationZ(-1);
+                out.root.setTranslationZ(-2);
+                // A slow drift in while it is on screen. Off: it redrew the whole screen
+                // every frame and left too little of this TV's graphics chip for the cards.
+                if (in.drift != null) in.drift.cancel();
+                in.root.setScaleX(1f);
+                in.root.setScaleY(1f);
+                if (DRIFT) {
+                    in.drift = ObjectAnimator.ofPropertyValuesHolder(in.root,
+                            android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.04f),
+                            android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.04f));
+                    in.drift.setInterpolator(new android.view.animation.LinearInterpolator());
+                    in.drift.setDuration(slideMs() + 2000);
+                    in.drift.start();
+                }
+                in.root.animate().alpha(1f).setDuration(1200).start();
+                out.root.animate().alpha(0f).setDuration(1200).start();
+            });
+        }, "photo-load").start();
+    }
+
+    // ================================================================== readable over any photo
+
+    private GradientDrawable sideVeil, bottomVeil, topVeil;
+    /** Veil strength (0 to 1) at the strong end of: the left side, the bottom, the top bar. */
+    private float[] veilNow = {0.92f, 0.9f, 0.6f};
+    private ValueAnimator veilAnim;
+
+    private void applyVeil(float[] v) {
+        veilNow = v;
+        if (dayLook) {
+            // By day the shade stays behind the words and is gone by three quarters of the
+            // way across, so the rest of the photo is shown as it is. The top bar needs none:
+            // its buttons are light chips.
+            sideVeil.setColors(new int[]{withAlpha(veil, v[0]), withAlpha(veil, v[0] * 0.8f),
+                    withAlpha(veil, v[0] * 0.45f), withAlpha(veil, v[0] * 0.1f), withAlpha(veil, 0f)});
+            bottomVeil.setColors(new int[]{withAlpha(veil, v[1]), withAlpha(veil, v[1] * 0.7f), withAlpha(veil, 0f)});
+            topVeil.setColors(new int[]{0, 0});
+            return;
+        }
+        sideVeil.setColors(new int[]{withAlpha(veil, v[0]), withAlpha(veil, v[0] * 0.72f), withAlpha(veil, v[0] * 0.41f)});
+        bottomVeil.setColors(new int[]{withAlpha(veil, v[1]), withAlpha(veil, v[1] * 0.8f), withAlpha(veil, 0f)});
+        topVeil.setColors(new int[]{withAlpha(veil, v[2]), withAlpha(veil, v[2] * 0.8f), withAlpha(veil, 0f)});
+    }
+
+    /** Eases the veil to suit the next photo while the photos cross-fade. */
+    private void animateVeil(float[] to) {
+        if (veilAnim != null) veilAnim.cancel();
+        final float[] from = veilNow.clone();
+        veilAnim = ValueAnimator.ofFloat(0f, 1f);
+        veilAnim.setDuration(1200);
+        veilAnim.addUpdateListener(a -> {
+            float t = (float) a.getAnimatedValue();
+            applyVeil(new float[]{from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t});
+        });
+        veilAnim.start();
+    }
+
+    /**
+     * How strong the veil must be over this photo. Draws a small copy of what the screen
+     * will show, then for each block of words finds the brightest spot behind it (by night;
+     * the darkest by day) and the weakest veil that still gives the faintest words there
+     * WCAG contrast of 4.5:1 (3:1 for the top-bar icons). A floor keeps the look steady.
+     * Each block sits where its veil has faded a little; `reach` is how much is left there.
+     */
+    private float[] veilFor(Bitmap photo, android.graphics.Matrix fit) {
+        final int w = 96, h = 54;
+        Bitmap m = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(m);
+        android.graphics.Matrix small = new android.graphics.Matrix(fit);
+        small.postScale(w / (float) screenW, h / (float) screenH);
+        cv.drawBitmap(photo, small, new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+        int[] px = new int[w * h];
+        m.getPixels(px, 0, w, 0, 0, w, h);
+        m.recycle();
+        // By day the side shade fades sooner (applyVeil), so less of it reaches the words.
+        boolean day = dayLook;
+        //                  zone: left, top, right, bottom (share of the screen), reach, contrast
+        float words = need(px, w, h, 0.04f, 0.20f, 0.52f, 0.64f, day ? 0.48f : 0.72f, 4.5);   // time, greeting, date
+        float weather = need(px, w, h, 0.04f, 0.74f, 0.46f, 0.96f, day ? 0.5f : 0.74f, 4.5);
+        float qr = need(px, w, h, 0.55f, 0.78f, 0.95f, 0.96f, day ? 0.76f : 0.84f, 4.5);      // send-photos words
+        float bar = need(px, w, h, 0.04f, 0.02f, 0.96f, 0.10f, 0.84f, 3.0);     // top-bar icons
+        // By day the floors are lower, so a bright photo stays bright; the contrast check
+        // above still adds whatever shade the words need. The top bar needs none by day.
+        return new float[]{Math.max(day ? 0.25f : 0.6f, Math.max(words, weather)),
+                Math.max(day ? 0.2f : 0.5f, qr), day ? 0f : Math.max(0.3f, bar)};
+    }
+
+    /**
+     * Scales a photo to fill the screen and picks which part to keep. Screen-shaped photos
+     * lose almost nothing. Others are centred on the faces in them (Android's built-in face
+     * finder, on the TV, nothing sent anywhere), placing them a little above the middle;
+     * with no faces, a tall photo keeps its upper part and a wide one its middle.
+     */
+    private android.graphics.Matrix coverMatrix(Bitmap b) {
+        int bw = b.getWidth(), bh = b.getHeight();
+        float s = Math.max(screenW / (float) bw, screenH / (float) bh);
+        float cx = bw / 2f, cy = bh / 2f, targetY = screenH / 2f;
+        android.graphics.PointF face = faceCentre(b);
+        if (face != null) {
+            cx = face.x;
+            cy = face.y;
+            targetY = screenH * 0.42f;
+        } else if (bh > bw) {
+            cy = bh * 0.38f;
+        }
+        float dx = clamp(screenW / 2f - cx * s, screenW - bw * s, 0f);
+        float dy = clamp(targetY - cy * s, screenH - bh * s, 0f);
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        m.setScale(s, s);
+        m.postTranslate(dx, dy);
+        return m;
+    }
+
+    private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
+
+    /** The middle of the faces in a photo, or null if none is found. */
+    private static android.graphics.PointF faceCentre(Bitmap b) {
+        try {
+            float k = Math.min(1f, 480f / Math.max(b.getWidth(), b.getHeight()));
+            int w = Math.max(2, Math.round(b.getWidth() * k)) & ~1; // the finder needs an even width
+            int h = Math.max(2, Math.round(b.getHeight() * k));
+            Bitmap small = Bitmap.createScaledBitmap(b, w, h, true);
+            Bitmap rgb = small.copy(Bitmap.Config.RGB_565, false);
+            if (small != b) small.recycle();
+            android.media.FaceDetector.Face[] faces = new android.media.FaceDetector.Face[8];
+            int n = new android.media.FaceDetector(w, h, faces.length).findFaces(rgb, faces);
+            rgb.recycle();
+            float sx = 0, sy = 0;
+            int used = 0;
+            android.graphics.PointF mid = new android.graphics.PointF();
+            for (int i = 0; i < n; i++) {
+                if (faces[i] == null || faces[i].confidence() < 0.4f) continue;
+                faces[i].getMidPoint(mid);
+                sx += mid.x;
+                sy += mid.y;
+                used++;
+            }
+            if (used == 0) return null;
+            // Back from the small copy to the photo's own pixels.
+            return new android.graphics.PointF(sx / used * b.getWidth() / w, sy / used * b.getHeight() / h);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private float need(int[] px, int w, int h, float x0, float y0, float x1, float y1, float reach, double ratio) {
+        List<Integer> zone = new ArrayList<>();
+        for (int y = (int) (y0 * h); y < (int) Math.ceil(y1 * h); y++)
+            for (int x = (int) (x0 * w); x < (int) Math.ceil(x1 * w); x++) zone.add(px[y * w + x]);
+        if (zone.isEmpty()) return 0f;
+        Collections.sort(zone, (a, b) -> Double.compare(lum(a), lum(b)));
+        // The worst spot for white words, ignoring the odd stray pixel: 5% from the bright end.
+        int worst = zone.get(zone.size() - 1 - zone.size() / 20);
+        int faint = Color.alpha(fgFaint); // the faintest words on Home
+        for (float a = 0f; a <= 0.97f; a += 0.02f) {
+            int bg = mix(veil, worst, a);
+            int text = mix(fg, bg, faint / 255f);
+            if (contrast(text, bg) >= ratio) return Math.min(0.97f, a / reach);
+        }
+        return 0.97f;
+    }
+
+    /** `top` laid over `under` at strength a, as solid colours. */
+    private static int mix(int top, int under, float a) {
+        return Color.rgb(Math.round(Color.red(top) * a + Color.red(under) * (1 - a)),
+                Math.round(Color.green(top) * a + Color.green(under) * (1 - a)),
+                Math.round(Color.blue(top) * a + Color.blue(under) * (1 - a)));
+    }
+
+    /** WCAG relative luminance. */
+    private static double lum(int c) {
+        return 0.2126 * channel(Color.red(c)) + 0.7152 * channel(Color.green(c)) + 0.0722 * channel(Color.blue(c));
+    }
+
+    private static double channel(int v) {
+        double s = v / 255.0;
+        return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    }
+
+    private static double contrast(int a, int b) {
+        double la = lum(a), lb = lum(b);
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    }
+
+    /** Slideshow: the photos fill the screen and change every few seconds. */
+    private void startAmbient() {
+        if (slides.isEmpty()) {
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("No photos yet")
+                    .setMessage("Scan the code at the bottom right of Home with your phone camera, then choose some photos.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+        ambient = true;
+        slide = 0;
+        loadSlides(true); // switch to the screensaver album
+        for (View v : new View[]{ui, scrimSide, scrimBottom, scrimTop}) v.animate().alpha(0f).setDuration(600).start();
+        updateTime();
+        updateLockWeather();
+        showNowPlaying();
+        lock.animate().cancel();
+        lock.setVisibility(View.VISIBLE);
+        lock.animate().alpha(1f).setStartDelay(200).setDuration(800).start();
+        showHint.animate().alpha(1f).setDuration(400).withEndAction(() ->
+                showHint.animate().alpha(0f).setStartDelay(4000).setDuration(600).start()).start();
+        handler.removeCallbacks(nextSlide);
+        handler.postDelayed(nextSlide, SHOW_MS);
+    }
+
+    private void endAmbient() {
+        if (!ambient) return;
+        ambient = false;
+        showHint.animate().cancel();
+        showHint.setAlpha(0f);
+        lock.animate().cancel();
+        lock.animate().alpha(0f).setStartDelay(0).setDuration(250).withEndAction(() -> lock.setVisibility(View.GONE)).start();
+        for (View v : new View[]{ui, scrimSide, scrimBottom, scrimTop}) v.animate().alpha(1f).setDuration(300).start();
+        slide = 0;
+        loadSlides(true); // back to the wallpaper album
+        handler.removeCallbacks(nextSlide);
+        handler.postDelayed(nextSlide, slideMs());
+        focusFirstCard();
+    }
+
+    /** OK during the slideshow: remove the photo on screen, or carry on. */
+    private void photoOptions() {
+        if (slides.isEmpty()) return;
+        final File shown = slides.get(Math.min(slide, slides.size() - 1));
+        handler.removeCallbacks(nextSlide);
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("This photo")
+                .setItems(new String[]{"Remove this photo from the TV", "Keep it"}, (d, which) -> {
+                    if (which == 0) photos.delete(PhotoServer.albumOf(shown), shown.getName()); // the next photo shows
+                })
+                .setOnDismissListener(d -> {
+                    handler.removeCallbacks(nextSlide);
+                    handler.postDelayed(nextSlide, slideMs());
+                })
+                .show();
+    }
+
+    private void updateQr() {
+        String address = PhotoServer.address();
+        if (address == null) { qrBox.setVisibility(View.GONE); return; }
+        qrBox.setVisibility(View.VISIBLE);
+        // No code on screen: the QR code carries it, and the phone app keeps it after one scan.
+        qrCode.setText("Scan, or open " + address);
+        qrCode.setLineSpacing(dp(4), 1f);
+        String url = "http://" + address + "/?code=" + photos.code();
+        if (url.equals(qrFor)) return;
+        qrFor = url;
+        try {
+            BitmapDrawable d = new BitmapDrawable(getResources(), Qr.bitmap(url, 4, 2));
+            d.setFilterBitmap(false);
+            qrImage.setImageDrawable(d);
+        } catch (RuntimeException e) {
+            qrBox.setVisibility(View.GONE);
+        }
+    }
+
+    // ================================================================== time and weather
+
+    private void updateTime() {
+        Date now = new Date();
+        String t = String.valueOf(DateFormat.format(DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm a", now));
+        timeText.setText(t);
+        controlTime.setText(t);
+        timeLabel.setText(city.isEmpty() ? "Local time" : "Local time in " + city);
+        Calendar cal = Calendar.getInstance();
+        int hour = cal.get(Calendar.HOUR_OF_DAY);
+        // The birthday and name are set on the phone page and kept on the TV only.
+        String greet = PhotoServer.isBirthday(prefs, cal) ? "Happy birthday"
+                : hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+        String said = withName(greet);
+        setHeadline(said);
+        dateLine.setText(DateFormat.format("EEEE d MMMM", now));
+        lockDate.setText(DateFormat.format("EEEE d MMMM", now));
+        lockTime.setText(DateFormat.format(DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm", now));
+        if (ambient) {
+            // Move the clock a few pixels each minute so it never stays burnt into one spot.
+            java.util.Random r = new java.util.Random();
+            lockClock.animate().translationX((r.nextFloat() - 0.5f) * dp(24))
+                    .translationY((r.nextFloat() - 0.5f) * dp(16)).setDuration(3000).start();
+        }
+    }
+
+    /**
+     * Shows the greeting on one line and the name on the next, never more: a third line would push
+     * the date onto the weather. One size fits the widest greeting, so the heading does not change
+     * size through the day; only a long name makes it smaller, and past MIN_HEAD it is cut short.
+     */
+    private void setHeadline(String said) {
+        String text = said.replaceFirst(", ", ",\n");
+        if (text.contentEquals(headline.getText())) return;
+        float width = screenW * 0.46f - dp(4);
+        float widest = 0;
+        headSize(MAX_HEAD);
+        for (String line : ("Good afternoon,\nHappy birthday,\n" + text).split("\n")) {
+            widest = Math.max(widest, headline.getPaint().measureText(line));
+        }
+        headSize(Math.max(MIN_HEAD, MAX_HEAD * Math.min(1f, width / widest)));
+        headline.setText(text);
+    }
+
+    /** The heading's letters sit close together, so its words get a little more room to stay apart. */
+    private void headSize(float sp) {
+        headline.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        if (android.os.Build.VERSION.SDK_INT >= 29) headline.getPaint().setWordSpacing(headline.getTextSize() * 0.07f);
+    }
+
+    private static final float MAX_HEAD = 84, MIN_HEAD = 52;
+
+    private void loadWeather() {
+        weatherAt = System.currentTimeMillis();
+        new Thread(() -> {
+            Weather.Report r;
+            try { r = Weather.fetch(this); } catch (Exception e) { r = null; }
+            final Weather.Report report = r;
+            runOnUiThread(() -> showWeather(report));
+        }, "weather").start();
+    }
+
+    private void showWeather(Weather.Report r) {
+        weatherBox.removeAllViews();
+        if (r == null) {
+            if (weather != null) { showWeather(weather); return; } // keep the last good report
+            weatherAt = System.currentTimeMillis() - WEATHER_MS + 5 * 60_000; // try again in 5 minutes
+            TextView none = text(15, fgFaint, "sans-serif-medium", Typeface.NORMAL);
+            none.setText("Weather unavailable right now");
+            weatherBox.addView(none);
+            return;
+        }
+        weather = r;
+        updateLockWeather();
+        if (r.city != null && !r.city.isEmpty()) { city = r.city; updateTime(); }
+
+        LinearLayout now = new LinearLayout(this);
+        now.setOrientation(LinearLayout.VERTICAL);
+        TextView what = text(15, fgSoft, "sans-serif-medium", Typeface.NORMAL);
+        what.setText(Weather.describe(r.code) + " right now");
+        LinearLayout temps = new LinearLayout(this);
+        temps.setOrientation(LinearLayout.HORIZONTAL);
+        temps.setGravity(Gravity.CENTER_VERTICAL);
+        TextView big = text(68, fg, 300);
+        big.setText(r.temp + "°");
+        big.setLetterSpacing(-0.03f);
+        big.setPadding(0, dp(8), 0, 0);
+        TextView range = text(16, fgSoft, 500);
+        range.setText("High " + r.high + "°\nLow " + r.low + "°");
+        range.setLineSpacing(dp(4), 1f);
+        range.setPadding(dp(16), dp(8), 0, 0);
+        temps.addView(big);
+        temps.addView(range);
+        now.addView(what);
+        now.addView(temps);
+        weatherBox.addView(now);
+
+        for (Weather.Hour h : r.next) {
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setGravity(Gravity.CENTER_HORIZONTAL);
+            TextView when = text(13, fgFaint, "sans-serif-medium", Typeface.NORMAL);
+            when.setText(hourLabel(h.time));
+            when.setSingleLine(true);
+            when.setGravity(Gravity.CENTER_HORIZONTAL);
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(Weather.icon(h.code, h.day));
+            icon.setColorFilter(fg);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(28), dp(28));
+            ilp.topMargin = dp(8);
+            ilp.bottomMargin = dp(6);
+            TextView t = text(17, fg, "sans-serif-medium", Typeface.NORMAL);
+            t.setText(h.temp + "°");
+            t.setGravity(Gravity.CENTER_HORIZONTAL);
+            col.addView(when, new LinearLayout.LayoutParams(-1, -2));
+            col.addView(icon, ilp);
+            col.addView(t, new LinearLayout.LayoutParams(-1, -2));
+            col.setContentDescription(hourLabel(h.time) + ", " + Weather.describe(h.code) + ", " + h.temp + " degrees");
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(72), -2);
+            clp.leftMargin = dp(20);
+            clp.bottomMargin = dp(6);
+            weatherBox.addView(col, clp);
+        }
+    }
+
+    private String hourLabel(String iso) {
+        try {
+            int hour = Integer.parseInt(iso.substring(11, 13));
+            if (DateFormat.is24HourFormat(this)) return String.format(java.util.Locale.ROOT, "%02d:00", hour);
+            int h12 = hour % 12 == 0 ? 12 : hour % 12;
+            return h12 + (hour < 12 ? " AM" : " PM");
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    // ================================================================== apps data
+
+    private boolean loadingApps;
+
+    /**
+     * Reads the installed apps (names, icons, banners, colours) off the main thread, so
+     * Home draws at once; the cards appear as soon as the list is ready.
+     */
+    private void refresh() {
+        if (loadingApps) { appsDirty = true; return; } // once this load ends, load again
+        appsDirty = false;
+        loadingApps = true;
+        new Thread(() -> {
+            Map<String, App> fresh = new LinkedHashMap<>();
+            PackageManager pm = getPackageManager();
+            addResolved(pm, Intent.CATEGORY_LEANBACK_LAUNCHER, fresh);
+            addResolved(pm, Intent.CATEGORY_LAUNCHER, fresh);
+            runOnUiThread(() -> {
+                loadingApps = false;
+                if (isDestroyed()) return;
+                apps.clear();
+                apps.putAll(fresh);
+                loadFavourites();
+                buildCards(null);
+                if (appsPanel.getVisibility() == View.VISIBLE) buildAppsGrid();
+                if (appsDirty && resumed) refresh();
+            });
+        }, "apps-load").start();
+    }
+
+    private void addResolved(PackageManager pm, String category, Map<String, App> apps) {
+        List<ResolveInfo> found = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(category), 0);
+        for (ResolveInfo ri : found) {
+            String pkg = ri.activityInfo.packageName;
+            if (HIDDEN.contains(pkg) || apps.containsKey(pkg)) continue;
+            App a = new App();
+            a.pkg = pkg;
+            a.label = label(pkg, ri.loadLabel(pm));
+            a.banner = ri.activityInfo.loadBanner(pm);
+            a.icon = ri.loadIcon(pm);
+            a.tint = averageColour(a.icon);
+            a.edge = edgeColour(a.banner, a.tint);
+            a.launch = new Intent(Intent.ACTION_MAIN)
+                    .addCategory(category)
+                    .setComponent(new ComponentName(pkg, ri.activityInfo.name))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            apps.put(pkg, a);
+        }
+    }
+
+    private void loadFavourites() {
+        favourites.clear();
+        String saved = prefs.getString("home_cards", null);
+        List<String> wanted = saved == null ? Arrays.asList(DEFAULT_FAVOURITES) : Arrays.asList(TextUtils.split(saved, ","));
+        for (String pkg : wanted) if (apps.containsKey(pkg) && !favourites.contains(pkg)) favourites.add(pkg);
+        boolean changed = saved == null;
+        // Apps added to Home after the first run, once each (so removing one later sticks).
+        for (String pkg : ADDED_LATER) {
+            String flag = "added_" + pkg;
+            if (prefs.getBoolean(flag, false) || !apps.containsKey(pkg)) continue;
+            if (!favourites.contains(pkg)) favourites.add(pkg);
+            prefs.edit().putBoolean(flag, true).apply();
+            changed = true;
+        }
+        if (changed) saveFavourites();
+    }
+
+    private void saveFavourites() {
+        prefs.edit().putString("home_cards", TextUtils.join(",", favourites)).remove("favourites").remove("order").apply();
+    }
+
+    // ================================================================== actions
+
+    private void launch(App app) {
+        try {
+            startActivity(app.launch);
+        } catch (RuntimeException e) {
+            openPackage(app.pkg);
+        }
+    }
+
+    private void openPackage(String pkg) {
+        Intent i = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+        if (i == null) i = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) return;
+        try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (RuntimeException ignored) { }
+    }
+
+    /** HDMI and other inputs open in our own full-screen view, never the stock screen. */
+    private void openInputs() {
+        startActivity(new Intent(this, TvActivity.class).putExtra(TvActivity.EXTRA_PICK, true));
+    }
+
+    private void openSettings() {
+        Intent i = getPackageManager().getLaunchIntentForPackage("com.cvte.settings");
+        if (i == null) i = new Intent(Settings.ACTION_SETTINGS);
+        try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (RuntimeException ignored) { }
+    }
+
+    private void appInfo(String pkg) {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", pkg, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException ignored) { }
+    }
+
+    private void options(String title, String[] labels, Runnable[] actions) {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(title)
+                .setItems(labels, (d, which) -> actions[which].run())
+                .show();
+    }
+
+    // ================================================================== helpers
+
+    private TextView text(float sp, int color, String family, int style) {
+        int weight = style == Typeface.BOLD ? 700
+                : family.endsWith("light") ? 300 : family.endsWith("medium") ? 500 : 400;
+        return text(sp, color, weight);
+    }
+
+    /** Text in the screen's typeface at the given weight (300 light to 700 bold). */
+    private TextView text(float sp, int color, int weight) {
+        TextView t = new TextView(this);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        t.setTypeface(font(weight));
+        t.setIncludeFontPadding(false);
+        // By day white words over the photo get a soft shadow, as on the iPhone lock screen.
+        if (dayLook && (color | 0xFF000000) == WHITE) t.setShadowLayer(dp(10) + sp / 3f, 0, dp(1), 0x59000000);
+        return t;
+    }
+
+    private Typeface font(int weight) {
+        Typeface f = fonts.get(weight);
+        if (f != null) return f;
+        try {
+            f = new Typeface.Builder(getAssets(), FONT)
+                    .setFontVariationSettings("'wght' " + weight)
+                    .build();
+        } catch (RuntimeException e) {
+            f = null;
+        }
+        if (f == null) f = Typeface.create("sans-serif", weight >= 600 ? Typeface.BOLD : Typeface.NORMAL);
+        fonts.put(weight, f);
+        return f;
+    }
+
+    private static int withAlpha(int color, float alpha) {
+        return (Math.round(alpha * 255) << 24) | (color & 0x00FFFFFF);
+    }
+
+    private static float luminance(int c) {
+        return (0.2126f * Color.red(c) + 0.7152f * Color.green(c) + 0.0722f * Color.blue(c)) / 255f;
+    }
+
+    /** The colour along the top edge of an app's banner, so the card can continue it upwards. */
+    private static int edgeColour(Drawable banner, int fallback) {
+        if (banner == null) return fallback;
+        try {
+            Bitmap b = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888);
+            Drawable d = copy(banner);
+            d.setBounds(0, 0, 32, 18);
+            d.draw(new Canvas(b));
+            long r = 0, g = 0, bl = 0, n = 0;
+            for (int x = 0; x < 32; x++) for (int y = 0; y < 2; y++) {
+                int p = b.getPixel(x, y);
+                if (Color.alpha(p) < 200) continue;
+                r += Color.red(p); g += Color.green(p); bl += Color.blue(p); n++;
+            }
+            b.recycle();
+            return n == 0 ? fallback : Color.rgb((int) (r / n), (int) (g / n), (int) (bl / n));
+        } catch (RuntimeException e) {
+            return fallback;
+        }
+    }
+
+    private static Drawable copy(Drawable d) {
+        Drawable.ConstantState cs = d.getConstantState();
+        return cs == null ? d : cs.newDrawable().mutate();
+    }
+
+    /** A calm colour taken from the app's icon, for tiles without a banner. */
+    private static int averageColour(Drawable icon) {
+        try {
+            Bitmap b = Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888);
+            Drawable d = copy(icon);
+            d.setBounds(0, 0, 12, 12);
+            d.draw(new Canvas(b));
+            long r = 0, g = 0, bl = 0, n = 0;
+            for (int x = 0; x < 12; x++) for (int y = 0; y < 12; y++) {
+                int p = b.getPixel(x, y);
+                if (Color.alpha(p) < 200) continue;
+                r += Color.red(p); g += Color.green(p); bl += Color.blue(p); n++;
+            }
+            b.recycle();
+            if (n == 0) return 0xFF2A2A2E;
+            float[] hsv = new float[3];
+            Color.RGBToHSV((int) (r / n), (int) (g / n), (int) (bl / n), hsv);
+            hsv[1] = Math.min(hsv[1], 0.5f);
+            hsv[2] = Math.min(Math.max(hsv[2] * 0.6f, 0.18f), 0.4f);
+            return Color.HSVToColor(hsv);
+        } catch (RuntimeException e) {
+            return 0xFF2A2A2E;
+        }
+    }
+
+    private static int lighten(int c, float by) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(c, hsv);
+        hsv[2] = Math.min(1f, hsv[2] + by);
+        return Color.HSVToColor(hsv);
+    }
+
+    private int dp(float v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lounge</string>
+    <string name="service_name">Lounge Home button</string>
+    <string name="service_desc">Opens the Lounge home screen when you press Home on the remote.</string>
+</resources>

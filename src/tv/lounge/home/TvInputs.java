@@ -1,0 +1,176 @@
+package tv.lounge.home;
+
+import android.app.Application;
+import android.os.Handler;
+import android.os.Looper;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Switches the TV's inputs (HDMI, AV and so on) through the board maker's own
+ * library, cn.cvte.tv.api, which the firmware shares with apps. The library is
+ * reached by reflection, so this app still builds and runs on a TV without it;
+ * there, available() stays false and no input list is shown.
+ */
+final class TvInputs {
+
+    static final class Input {
+        int id;
+        String name;
+        String category;   // e.g. INPUTSOURCE_HDMI, INPUTSOURCE_APP
+    }
+
+    private static volatile Object api;   // ITVApiSystemInputSourceAidl
+    private static boolean connecting;
+    private static final List<Runnable> waiting = new ArrayList<>();
+    private static final Handler main = new Handler(Looper.getMainLooper());
+
+    static boolean available() { return api != null; }
+
+    /** Connects once; runs whenReady on the main thread when connected (or never, if the TV has no such service). */
+    static synchronized void connect(Application app, Runnable whenReady) {
+        if (api != null) { main.post(whenReady); return; }
+        waiting.add(whenReady);
+        if (connecting) return;
+        connecting = true;
+        try {
+            Class<?> mgrClass = Class.forName("com.cvte.tv.api.TvApiSDKManager");
+            Object mgr = mgrClass.getMethod("init", Application.class).invoke(null, app);
+            if (mgr == null) mgr = mgrClass.getMethod("getInstance").invoke(null);
+            Class<?> listener = Class.forName("com.cvte.tv.api.TvServiceConnectListener");
+            Object callback = Proxy.newProxyInstance(listener.getClassLoader(), new Class<?>[]{listener},
+                    (proxy, method, args) -> {
+                        switch (method.getName()) {
+                            case "OnConnected":
+                                onConnected(args[0]);
+                                return null;
+                            case "hashCode": return System.identityHashCode(proxy);
+                            case "equals": return proxy == args[0];
+                            case "toString": return "TvInputs.listener";
+                            default: return null;
+                        }
+                    });
+            mgrClass.getMethod("getTvApi", listener).invoke(mgr, callback);
+        } catch (Throwable t) {
+            connecting = false; // library missing or refused: inputs stay unavailable
+            waiting.clear();
+        }
+    }
+
+    private static void onConnected(Object manager) {
+        try {
+            api = manager.getClass().getMethod("getTVApiSystemInputSource").invoke(manager);
+        } catch (Throwable ignored) {
+            api = null;
+        }
+        List<Runnable> run;
+        synchronized (TvInputs.class) {
+            connecting = false;
+            run = new ArrayList<>(waiting);
+            waiting.clear();
+        }
+        if (api != null) for (Runnable r : run) main.post(r);
+    }
+
+    /** All inputs the TV reports. Call off the main thread. */
+    static List<Input> list() {
+        List<Input> out = new ArrayList<>();
+        Object a = api;
+        if (a == null) return out;
+        try {
+            List<?> raw = (List<?>) call(a, "eventSystemInputSourceGetList");
+            if (raw == null) return out;
+            for (Object e : raw) {
+                Input in = new Input();
+                in.id = (Integer) field(e, "id");
+                Object name = field(e, "name");
+                Object cat = field(e, "category");
+                in.name = name == null ? "Input " + in.id : String.valueOf(name);
+                in.category = cat == null ? "" : String.valueOf(cat);
+                out.add(in);
+            }
+        } catch (Throwable ignored) { }
+        return out;
+    }
+
+    /** The input on screen now, or null. Call off the main thread. */
+    static Input current() {
+        Object a = api;
+        if (a == null) return null;
+        try {
+            Object e = call(a, "eventSystemInputSourceGetInputSource");
+            if (e == null) return null;
+            Input in = new Input();
+            in.id = (Integer) field(e, "id");
+            Object name = field(e, "name");
+            Object cat = field(e, "category");
+            in.name = name == null ? "" : String.valueOf(name);
+            in.category = cat == null ? "" : String.valueOf(cat);
+            return in;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static boolean isAndroid(Input in) {
+        return in != null && in.category.endsWith("APP");
+    }
+
+    /**
+     * The source that shows Android itself. It is not in the input list on this
+     * TV, so it is remembered whenever it is seen on screen.
+     */
+    static int androidSource(android.content.SharedPreferences prefs) {
+        Input now = current();
+        if (isAndroid(now)) {
+            prefs.edit().putInt("android_source", now.id).apply();
+            return now.id;
+        }
+        return prefs.getInt("android_source", -1);
+    }
+
+    /**
+     * Switches to an input and remembers that one is showing. The TV's own
+     * "what is on now" answer can be out of date, so this app keeps track itself.
+     * Call off the main thread.
+     */
+    static boolean show(android.content.SharedPreferences prefs, int id) {
+        boolean ok = select(id);
+        if (ok) prefs.edit().putInt("input_on", id).putInt("last_input", id).apply();
+        return ok;
+    }
+
+    /** Puts Android back on screen if this app left an input showing. Call off the main thread. */
+    static void backToAndroid(android.content.SharedPreferences prefs) {
+        if (prefs.getInt("input_on", -1) < 0) return;
+        // 13 is "MEDIA", the Android source on this board, used until the real one has been seen.
+        if (select(prefs.getInt("android_source", 13))) prefs.edit().remove("input_on").apply();
+    }
+
+    /** Switches input. Call off the main thread. */
+    static boolean select(int id) {
+        Object a = api;
+        if (a == null) return false;
+        try {
+            Method m = a.getClass().getMethod("eventSystemInputSourceSetInputSource", int.class);
+            Object ok = m.invoke(a, id);
+            return !(ok instanceof Boolean) || (Boolean) ok;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static Object call(Object target, String name) throws Exception {
+        return target.getClass().getMethod(name).invoke(target);
+    }
+
+    private static Object field(Object target, String name) throws Exception {
+        Field f = target.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f.get(target);
+    }
+}
