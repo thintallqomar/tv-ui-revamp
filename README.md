@@ -226,3 +226,8 @@ over the old version.
   definition at most. The Netflix TV app is only offered to certified TVs.
 - Debug access over the network is open with no prompt on this firmware. Turn
   it off after changes (Factory menu, DEBUG).
+
+## Licence
+
+MIT, see `LICENSE`. The Plus Jakarta Sans font has its own licence (SIL Open Font License,
+`assets/jakarta-OFL.txt`).
