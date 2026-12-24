@@ -80,7 +80,12 @@ public class HomeActivity extends Activity {
     static final String FONT = "jakarta.ttf";
 
     // Card size and the gap between cards, in dp.
-    static final int CARD_W = 264, CARD_H = 304, CARD_GAP = 20;
+    static final int CARD_W = 264, CARD_H = 304;
+    /** How much of each card under the front one shows at its right edge, and how many show. */
+    static final int CARD_PEEK = 9, CARDS_UNDER = 2;
+    /** Open, the cards stand this far apart. They close again after this long without a press. */
+    static final int CARD_GAP = 20;
+    static final long CARDS_CLOSE_MS = 5_000, CARDS_CLOSE_MOUSE_MS = 30_000;
     // Room around the row so a raised card is never cut off.
     static final int ROW_PAD_X = 20, ROW_PAD_Y = 30;
 
@@ -194,8 +199,7 @@ public class HomeActivity extends Activity {
     private SharedPreferences prefs;
     private PhotoServer photos;
 
-    // Background: two layers that cross-fade. Each holds the photo and, for photos that
-    // are not wide like the screen, a soft blurred copy behind it so nothing is cropped.
+    // Background: two layers that cross-fade. Each holds one photo.
     static final class Slot { FrameLayout root; ImageView photo; ObjectAnimator drift; }
 
     /**
@@ -498,6 +502,8 @@ public class HomeActivity extends Activity {
         });
         PhotoServer.codeUsed = () -> runOnUiThread(this::phoneConnected);
         front = this;
+        mouseOnCards = false;
+        if (cardsOpen) { cardsOpen = false; layoutCards(currentCard, false); }
         loadSlides(false);
         updateQr();
         handler.removeCallbacks(nextSlide);
@@ -525,6 +531,7 @@ public class HomeActivity extends Activity {
         handler.removeCallbacks(nextSlide);
         handler.removeCallbacks(idleCheck);
         handler.removeCallbacks(wifiCheck);
+        handler.removeCallbacks(closeCards);
         stopWatchingMedia();
         try { unregisterReceiver(tick); } catch (IllegalArgumentException ignored) { }
     }
@@ -545,6 +552,7 @@ public class HomeActivity extends Activity {
             handler.postDelayed(() -> setHeadline(said), 500); // after onResume has set the real one
             return;
         }
+        if (intent.hasExtra("photo")) { stepSlide(1); return; } // testing only, from adb: the next photo
         if (intent.hasExtra(EXTRA_LOOK)) { // testing only, from adb
             String l = intent.getStringExtra(EXTRA_LOOK);
             testLook = "day".equals(l) ? Boolean.TRUE : "night".equals(l) ? Boolean.FALSE : null;
@@ -574,6 +582,8 @@ public class HomeActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (waiting) return super.dispatchKeyEvent(e);
         lastInput = android.os.SystemClock.uptimeMillis();
+        mouseOnCards = false; // the remote is in use now
+        if (cardsOpen) closeCardsLater();
         // Slideshow: left and right step through the photos, OK offers to remove the
         // one on screen, volume and play/pause work as usual, any other key brings Home back.
         if (ambient && e.getKeyCode() != KeyEvent.KEYCODE_HOME) {
@@ -596,6 +606,30 @@ public class HomeActivity extends Activity {
             return true;
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    /** The mouse opens the cards when it comes over them and closes them as it leaves; its wheel steps through them. */
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+        int a = e.getActionMasked();
+        boolean hover = a == android.view.MotionEvent.ACTION_HOVER_MOVE || a == android.view.MotionEvent.ACTION_HOVER_ENTER;
+        if (!waiting && !ambient && moving == null && e.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER)
+                && (hover || a == android.view.MotionEvent.ACTION_SCROLL)) {
+            lastInput = android.os.SystemClock.uptimeMillis();
+            boolean on = overCards(e.getRawX(), e.getRawY());
+            boolean left = mouseOnCards && !on;
+            mouseOnCards = on;
+            if (on) setCardsOpen(true); else if (left) setCardsOpen(false);
+            float wheel = e.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL);
+            int n = favourites.size();
+            if (on && !hover && wheel != 0 && n > 1) {
+                int next = (currentCard + (wheel < 0 ? 1 : n - 1)) % n;
+                slideTo(next);
+                cardsRow.getChildAt(next).requestFocus();
+                return true;
+            }
+        }
+        return super.dispatchGenericMotionEvent(e);
     }
 
     // ================================================================== layout
@@ -1139,7 +1173,11 @@ public class HomeActivity extends Activity {
      */
     private View card(App app, int index) {
         int w = dp(CARD_W), h = dp(CARD_H);
-        FrameLayout card = new FrameLayout(this);
+        FrameLayout card = new FrameLayout(this) {
+            // A hidden card lies over or under the pile: a mouse must never reach it.
+            @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) { return cardShows(index) && super.dispatchTouchEvent(e); }
+            @Override protected boolean dispatchHoverEvent(android.view.MotionEvent e) { return cardShows(index) && super.dispatchHoverEvent(e); }
+        };
         card.setFocusable(true);
         card.setTag(app.pkg);
         final boolean day = dayLook;
@@ -1194,7 +1232,9 @@ public class HomeActivity extends Activity {
         title.setLineSpacing(0, 0.95f);
         TextView blurb = text(15, withAlpha(ink, 0.72f), 400);
         String b = BLURBS.get(app.pkg);
-        blurb.setText(b == null ? "Press OK to open." : b);
+        // Only one card shows at a time, so while moving it says where it has got to.
+        blurb.setText(app.pkg.equals(moving) ? "Place " + (index + 1) + " of " + favourites.size() + ". Left or right to move."
+                : b == null ? "Press OK to open." : b);
         blurb.setMaxLines(2);
         blurb.setLineSpacing(0, 1.15f);
         blurb.setPadding(0, dp(8), 0, 0);
@@ -1220,7 +1260,7 @@ public class HomeActivity extends Activity {
 
         // Edge and dimming on top of everything: unselected cards sit back a little.
         final int dim = day ? 0x1F000000 : 0x47000000;
-        final int rim = day ? 0x14000000 : 0x1FFFFFFF;
+        final int rim = day ? 0x2E000000 : 0x4DFFFFFF; // clear enough to part two black cards
         final int ring = 0xE6FFFFFF;
         final GradientDrawable edge = new GradientDrawable();
         edge.setCornerRadius(dp(22));
@@ -1235,18 +1275,23 @@ public class HomeActivity extends Activity {
             abtn.setColor(has ? WHITE : 0x66000000);
             abtn.setStroke(Math.max(1, dp(1)), has ? WHITE : 0x40FFFFFF);
             arrowIcon.setColorFilter(has ? DARK_TEXT : WHITE);
-            float s = has ? 1.06f : 1f;
-            v.animate().scaleX(s).scaleY(s).translationZ(has ? dp(20) : 0)
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator(2f))
-                    .setDuration(220).start();
             if (has) slideTo(favourites.indexOf(app.pkg));
+            else handler.post(() -> { // up to the top bar, or a panel opened: once the focus has settled
+                if (cardsOpen && !mouseOnCards && moving == null && !cardsRow.hasFocus()) setCardsOpen(false);
+            });
         });
         card.setOnClickListener(v -> {
             if (moving != null) { stopMoving(); return; }
+            if (index != currentCard && !cardsOpen) { slideTo(index); v.requestFocus(); return; } // the edge of a card under the front one
+            // A click made just as the cards open was meant for the front card, not the one sliding under the mouse.
+            if (index != currentCard && android.os.SystemClock.uptimeMillis() - openedAt < 600) {
+                launch(apps.get(favourites.get(currentCard)));
+                return;
+            }
             launch(app);
         });
         card.setOnLongClickListener(v -> {
-            if (moving == null) showCardOptions(app);
+            if (moving == null && (cardsOpen || index == currentCard)) showCardOptions(app);
             return true;
         });
         card.setOnKeyListener((v, code, e) -> onCardKey(app, code, e));
@@ -1259,61 +1304,104 @@ public class HomeActivity extends Activity {
         return card;
     }
 
+    /** Whether the cards are spread out to choose from, or stacked in a pile. */
+    private boolean cardsOpen, mouseOnCards;
+    private long openedAt;
+    private final Runnable closeCards = () -> { if (moving != null) closeCardsLater(); else setCardsOpen(false); };
+
+    private void closeCardsLater() {
+        handler.removeCallbacks(closeCards);
+        handler.postDelayed(closeCards, mouseOnCards ? CARDS_CLOSE_MOUSE_MS : CARDS_CLOSE_MS);
+    }
+
+    private void setCardsOpen(boolean open) {
+        if (open && (favourites.size() < 2 || appsPanel.getVisibility() == View.VISIBLE || control.getVisibility() == View.VISIBLE)) return;
+        if (open) closeCardsLater(); else handler.removeCallbacks(closeCards);
+        if (open == cardsOpen) return;
+        cardsOpen = open;
+        if (open) openedAt = android.os.SystemClock.uptimeMillis();
+        layoutCards(currentCard, true);
+    }
+
+    /** Whether a point on the screen is on the pile or, when open, on the row of cards. */
+    private boolean overCards(float x, float y) {
+        int[] at = new int[2];
+        cardsRow.getLocationOnScreen(at);
+        float top = at[1] + dp(ROW_PAD_Y), start = at[0] + dp(ROW_PAD_X);
+        if (y < top || y > top + dp(CARD_H)) return false;
+        return cardsOpen ? x >= start : x >= start + pileFront() && x <= screenW - side;
+    }
+
+    /** Where the pile's front card stands, from the row's start: the pile ends at the right margin. */
+    private float pileFront() {
+        int under = Math.max(0, Math.min(CARDS_UNDER, favourites.size() - 1));
+        return screenW - side - (int) (screenW * 0.55f) - under * dp(CARD_PEEK) - dp(CARD_W);
+    }
+
     /**
-     * Places every card by its distance from the selected one: the selected card in the
-     * first place, the next ones to its right (wrapping round the list), and the one
-     * before it just off to the left, faded out, ready to slide back in.
+     * Stacked, the cards are one pile against the right margin: the selected card in front, the
+     * next ones tucked under it with only a thin edge showing, the rest hidden at the bottom.
+     * Open, the selected card stands in the first place and the next ones to its right, round
+     * the loop. Either way the card before the selected one waits, unseen, to the left.
      */
     private void layoutCards(int focus, boolean animate) {
         int n = favourites.size();
         if (n == 0 || cardsRow.getChildCount() < n) return;
         currentCard = focus;
-        float step = dp(CARD_W) + dp(CARD_GAP);
+        int under = Math.min(CARDS_UNDER, n - 1);
+        float w = dp(CARD_W), step = w + dp(CARD_GAP), front = pileFront();
         for (int i = 0; i < n; i++) {
-            View c = cardsRow.getChildAt(i);
-            int off = (i - focus + n) % n;
-            if (off == n - 1 && n > 2) off = -1;
-            float x = off * step;
-            float a = off < 0 ? 0f : 1f;
-            boolean jump = Math.abs(x - c.getTranslationX()) > 2.5f * step; // wrapping to the far end
-            // The slide has its own animation: the card's own animate() is for the lift on
-            // focus, and sharing it made each cancel the other, leaving cards out of place.
+            final View c = cardsRow.getChildAt(i);
+            int k = (i - focus + n) % n;
+            boolean before = k == n - 1 && k > (cardsOpen ? 1 : under);
+            float s, x;
+            if (cardsOpen) {
+                s = k == 0 && c.hasFocus() ? 1.06f : 1f;
+                x = before ? -step : k * step;
+            } else {
+                int depth = before ? 0 : Math.min(k, under);
+                s = 1f - 0.05f * depth;
+                // Cards shrink about their middle, so move each right by what it lost on that side.
+                x = before ? front - dp(56) : front + depth * dp(CARD_PEEK) + w * (1 - s) / 2;
+            }
+            // The third card to the right of the selected one is already past the screen's edge.
+            float a = !before && k <= (cardsOpen ? 3 : under) ? 1f : 0f;
             android.animation.Animator old = cardSlides.remove(c);
             if (old != null) old.cancel();
-            android.animation.Animator anim = null;
-            if (!animate || jump) {
+            c.setTranslationZ(before ? dp(24) : dp(20) - dp(4) * Math.min(k, 4)); // at once, before anything overlaps
+            if (cardsOpen && k > 0 && !before && c.getAlpha() == 0f && c.getTranslationX() < 0) c.setTranslationX(x + step); // comes round from the right
+            boolean unseen = c.getAlpha() == 0f && (a == 0f || cardsOpen && k >= 3);
+            if (!animate || unseen) {
                 c.setTranslationX(x);
-                c.setAlpha(jump && a > 0 ? 0f : a);
-                if (jump && a > 0) anim = ObjectAnimator.ofFloat(c, View.ALPHA, 0f, 1f).setDuration(320);
-            } else {
-                android.animation.AnimatorSet set = new android.animation.AnimatorSet();
-                // The card leaving to the left fades out quickly, so it does not linger as a
-                // ghost over the greeting; the slide itself takes longer. (Durations are halved
-                // again by the TV's animation speed, set to 0.5.)
-                ObjectAnimator slide = ObjectAnimator.ofFloat(c, View.TRANSLATION_X, x);
-                slide.setDuration(560);
-                ObjectAnimator fade = ObjectAnimator.ofFloat(c, View.ALPHA, a);
-                fade.setDuration(a < c.getAlpha() ? 180 : 560);
-                set.playTogether(slide, fade);
-                set.setInterpolator(new android.view.animation.DecelerateInterpolator(2.2f));
-                // While it slides, the card is drawn once into a layer and moved as a picture:
-                // redrawing every card's banner each frame was too much for this TV.
-                final View card = c;
-                set.addListener(new android.animation.AnimatorListenerAdapter() {
-                    @Override public void onAnimationStart(android.animation.Animator a) {
-                        card.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-                    }
-                    @Override public void onAnimationEnd(android.animation.Animator a) {
-                        card.setLayerType(View.LAYER_TYPE_NONE, null);
-                    }
-                });
-                anim = set;
+                c.setScaleX(s);
+                c.setScaleY(s);
+                c.setAlpha(a);
+                continue;
             }
-            if (anim != null) { cardSlides.put(c, anim); anim.start(); }
+            // The card leaving to the left fades out quickly, so it does not linger as a ghost.
+            // (Durations are halved again by the TV's animation speed, set to 0.5.)
+            ObjectAnimator slide = ObjectAnimator.ofPropertyValuesHolder(c,
+                    android.animation.PropertyValuesHolder.ofFloat(View.TRANSLATION_X, x),
+                    android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, s),
+                    android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, s));
+            slide.setDuration(560);
+            ObjectAnimator fade = ObjectAnimator.ofFloat(c, View.ALPHA, a);
+            fade.setDuration(a < c.getAlpha() ? 220 : 320);
+            android.animation.AnimatorSet set = new android.animation.AnimatorSet();
+            set.playTogether(slide, fade);
+            set.setInterpolator(new android.view.animation.DecelerateInterpolator(2.2f));
+            // While it slides, the card is drawn once into a layer and moved as a picture:
+            // redrawing every card's banner each frame was too much for this TV.
+            set.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationStart(android.animation.Animator a) { c.setLayerType(View.LAYER_TYPE_HARDWARE, null); }
+                @Override public void onAnimationEnd(android.animation.Animator a) { c.setLayerType(View.LAYER_TYPE_NONE, null); }
+            });
+            cardSlides.put(c, set);
+            set.start();
         }
     }
 
-    /** Each card's running slide, kept apart from its lift (see layoutCards). */
+    /** Each card's running slide, so a new press can take over from it (see layoutCards). */
     private final Map<View, android.animation.Animator> cardSlides = new HashMap<>();
 
     private void buildCards(String focusPkg) {
@@ -1327,6 +1415,7 @@ public class HomeActivity extends Activity {
             empty.setMaxWidth(dp(420));
             cardsRow.addView(empty);
         }
+        if (favourites.size() < 2) cardsOpen = false;
         View target = focusPkg == null ? null : findCard(focusPkg);
         if (target == null && !favourites.isEmpty()) target = cardsRow.getChildAt(0);
         if (target != null) layoutCards(cardsRow.indexOfChild(target), false);
@@ -1344,6 +1433,7 @@ public class HomeActivity extends Activity {
     private void focusFirstCard() {
         if (!favourites.isEmpty() && cardsRow.getChildCount() > 0) cardsRow.getChildAt(0).requestFocus();
         else appsPill.requestFocus();
+        setCardsOpen(false);
     }
 
     private void showCardOptions(App app) {
@@ -1357,10 +1447,11 @@ public class HomeActivity extends Activity {
 
     private void startMoving(App app) {
         moving = app.pkg;
+        cardsOpen = true; // so its new neighbours show
+        closeCardsLater();
+        buildCards(app.pkg); // the card now says which place it is in
         View c = findCard(app.pkg);
-        if (c == null) return;
-        c.requestFocus();
-        startWiggle(c);
+        if (c != null) startWiggle(c);
     }
 
     private void startWiggle(View v) {
@@ -1381,11 +1472,17 @@ public class HomeActivity extends Activity {
         buildCards(pkg);
     }
 
-    /** Brings card `index` to the first place; the rest follow round the loop. */
+    /** Whether card `index` is the front one or one of the others in sight. */
+    private boolean cardShows(int index) {
+        int n = favourites.size();
+        if (n == 0) return false;
+        int k = (index - currentCard + n) % n;
+        return cardsOpen ? k <= 1 || k < n - 1 && k <= 3 : k <= CARDS_UNDER;
+    }
+
+    /** Brings card `index` to the front of the pile; the rest follow round the loop. */
     private void slideTo(int index) {
-        if (index < 0 || index == currentCard && cardsRow.getChildAt(index) != null
-                && cardsRow.getChildAt(index).getTranslationX() == 0f) return;
-        layoutCards(index, true);
+        if (index >= 0 && index != currentCard) layoutCards(index, true);
     }
 
     private boolean onCardKey(App app, int code, KeyEvent e) {
@@ -1398,7 +1495,12 @@ public class HomeActivity extends Activity {
             int i = favourites.indexOf(app.pkg);
             int j = (i + (code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1) + n) % n;
             View next = cardsRow.getChildAt(j);
-            if (next != null) next.requestFocus();
+            if (next == null) return true;
+            boolean opening = !cardsOpen;
+            cardsOpen = true; // open and step in the same press
+            if (opening) openedAt = android.os.SystemClock.uptimeMillis();
+            closeCardsLater();
+            next.requestFocus();
             return true;
         }
         if (!moving.equals(app.pkg)) return false;
@@ -1818,9 +1920,8 @@ public class HomeActivity extends Activity {
     }
 
     /**
-     * Shows the current photo, filling the whole screen: no bars, no blurred edges. A
-     * photo that is not screen-shaped (portrait, square, panorama) is cropped around the
-     * faces in it, or, with no faces found, around its upper part, where people usually are.
+     * Shows the current photo: all of it, in its natural shape, with the whole screen filled
+     * (see wholeScreen). Never cropped, never pulled out of shape, no bars.
      */
     private void showSlide() {
         if (slides.isEmpty()) return;
@@ -1836,10 +1937,10 @@ public class HomeActivity extends Activity {
             o.inSampleSize = 1;
             while (o.inSampleSize * 2 * cover <= 1f) o.inSampleSize *= 2;
             final boolean day = dayLook;
-            o.inMutable = day; // graded in place by day
             Bitmap decoded = BitmapFactory.decodeFile(file.getPath(), o);
             if (decoded == null) return;
-            final android.graphics.Matrix fit = coverMatrix(decoded);
+            decoded = wholeScreen(decoded);
+            final android.graphics.Matrix fit = fitMatrix(decoded);
             final Bitmap bmp = day ? sunlit(decoded) : decoded;
             final float[] veilTo = veilFor(bmp, fit); // measured on what is shown
             runOnUiThread(() -> {
@@ -1939,62 +2040,96 @@ public class HomeActivity extends Activity {
                 Math.max(day ? 0.2f : 0.5f, qr), day ? 0f : Math.max(0.3f, bar)};
     }
 
+    /** The most a photo may be stretched to meet the edges: too little to notice, even on faces. */
+    static final float MAX_STRETCH = 1.08f;
+
     /**
-     * Scales a photo to fill the screen and picks which part to keep. Screen-shaped photos
-     * lose almost nothing. Others are centred on the faces in them (Android's built-in face
-     * finder, on the TV, nothing sent anywhere), placing them a little above the middle;
-     * with no faces, a tall photo keeps its upper part and a wide one its middle.
+     * Makes a screen-shaped picture from a photo without cropping it. A photo close to the
+     * screen's shape is stretched a hair to meet every edge. Any other keeps its shape and the
+     * picture is carried on past its edges: a mirror image at the join, so there is no seam,
+     * melting into a soft blur further out. A square or tall photo stands at the right, so what
+     * is carried on lies to the left, in the shade behind the greeting. (Tried and turned down
+     * by the owner: whole photos between blurred bands, cropping, and stretching all the way.)
      */
-    private android.graphics.Matrix coverMatrix(Bitmap b) {
-        int bw = b.getWidth(), bh = b.getHeight();
-        float s = Math.max(screenW / (float) bw, screenH / (float) bh);
-        float cx = bw / 2f, cy = bh / 2f, targetY = screenH / 2f;
-        android.graphics.PointF face = faceCentre(b);
-        if (face != null) {
-            cx = face.x;
-            cy = face.y;
-            targetY = screenH * 0.42f;
-        } else if (bh > bw) {
-            cy = bh * 0.38f;
-        }
-        float dx = clamp(screenW / 2f - cx * s, screenW - bw * s, 0f);
-        float dy = clamp(targetY - cy * s, screenH - bh * s, 0f);
+    private Bitmap wholeScreen(Bitmap b) {
+        final int W = 1600, H = Math.round(1600f * screenH / screenW);
+        float s = Math.min(W / (float) b.getWidth(), H / (float) b.getHeight());
+        float w = Math.min(W, b.getWidth() * s * MAX_STRETCH), h = Math.min(H, b.getHeight() * s * MAX_STRETCH);
+        float gapX = W - w, gapY = H - h;
+        float x = gapX > W * 0.2f ? gapX : gapX / 2f, y = gapY / 2f;
+        Bitmap out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+        // The photo with its mirror images all round it: a tile that repeats by reflection.
+        android.graphics.BitmapShader tile = new android.graphics.BitmapShader(b,
+                android.graphics.Shader.TileMode.MIRROR, android.graphics.Shader.TileMode.MIRROR);
         android.graphics.Matrix m = new android.graphics.Matrix();
-        m.setScale(s, s);
-        m.postTranslate(dx, dy);
-        return m;
+        m.setScale(w / b.getWidth(), h / b.getHeight());
+        m.postTranslate(x, y);
+        tile.setLocalMatrix(m);
+        paint.setShader(tile);
+        c.drawRect(0, 0, W, H, paint);
+        if (gapX >= 1f || gapY >= 1f) {
+            Bitmap soft = softCopy(out);
+            float melt = W * 0.12f;
+            if (x >= 1f) melt(c, soft, new android.graphics.RectF(0, 0, x, H), x, 0, x - melt, 0);
+            if (gapX - x >= 1f) melt(c, soft, new android.graphics.RectF(x + w, 0, W, H), x + w, 0, x + w + melt, 0);
+            if (y >= 1f) {
+                melt(c, soft, new android.graphics.RectF(0, 0, W, y), 0, y, 0, y - melt);
+                melt(c, soft, new android.graphics.RectF(0, y + h, W, H), 0, y + h, 0, y + h + melt);
+            }
+            soft.recycle();
+        }
+        b.recycle();
+        return out;
     }
 
-    private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
+    /** Lays the soft copy over `area`: not at all at the first point (the join), fully at the second. */
+    private static void melt(Canvas c, Bitmap soft, android.graphics.RectF area, float x0, float y0, float x1, float y1) {
+        int layer = c.saveLayer(area, null);
+        c.drawBitmap(soft, null, new android.graphics.RectF(0, 0, c.getWidth(), c.getHeight()),
+                new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+        android.graphics.Paint mask = new android.graphics.Paint();
+        mask.setShader(new android.graphics.LinearGradient(x0, y0, x1, y1, 0, 0xFF000000, android.graphics.Shader.TileMode.CLAMP));
+        mask.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN));
+        c.drawRect(area, mask);
+        c.restoreToCount(layer);
+    }
 
-    /** The middle of the faces in a photo, or null if none is found. */
-    private static android.graphics.PointF faceCentre(Bitmap b) {
-        try {
-            float k = Math.min(1f, 480f / Math.max(b.getWidth(), b.getHeight()));
-            int w = Math.max(2, Math.round(b.getWidth() * k)) & ~1; // the finder needs an even width
-            int h = Math.max(2, Math.round(b.getHeight() * k));
-            Bitmap small = Bitmap.createScaledBitmap(b, w, h, true);
-            Bitmap rgb = small.copy(Bitmap.Config.RGB_565, false);
-            if (small != b) small.recycle();
-            android.media.FaceDetector.Face[] faces = new android.media.FaceDetector.Face[8];
-            int n = new android.media.FaceDetector(w, h, faces.length).findFaces(rgb, faces);
-            rgb.recycle();
-            float sx = 0, sy = 0;
-            int used = 0;
-            android.graphics.PointF mid = new android.graphics.PointF();
-            for (int i = 0; i < n; i++) {
-                if (faces[i] == null || faces[i].confidence() < 0.4f) continue;
-                faces[i].getMidPoint(mid);
-                sx += mid.x;
-                sy += mid.y;
-                used++;
-            }
-            if (used == 0) return null;
-            // Back from the small copy to the photo's own pixels.
-            return new android.graphics.PointF(sx / used * b.getWidth() / w, sy / used * b.getHeight() / h);
-        } catch (RuntimeException e) {
-            return null;
+    /** A small, strongly blurred copy: three passes of a box blur, across then down. */
+    private static Bitmap softCopy(Bitmap b) {
+        final int w = 200, h = Math.max(1, Math.round(200f * b.getHeight() / b.getWidth())), r = 7;
+        Bitmap half = Bitmap.createScaledBitmap(b, w * 3, h * 3, true); // in two steps, so detail averages out
+        Bitmap small = Bitmap.createScaledBitmap(half, w, h, true);
+        half.recycle();
+        int[] a = new int[w * h], z = new int[w * h];
+        small.getPixels(a, 0, w, 0, 0, w, h);
+        for (int pass = 0; pass < 3; pass++) {
+            blurLines(a, z, w, h, r);  // z is a, blurred along its rows and turned on its side
+            blurLines(z, a, h, w, r);
         }
+        small.recycle();
+        return Bitmap.createBitmap(a, w, h, Bitmap.Config.ARGB_8888);
+    }
+
+    private static void blurLines(int[] in, int[] out, int w, int h, int r) {
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            int red = 0, green = 0, blue = 0;
+            for (int d = -r; d <= r; d++) {
+                int p = in[y * w + Math.max(0, Math.min(w - 1, x + d))];
+                red += (p >> 16) & 255;
+                green += (p >> 8) & 255;
+                blue += p & 255;
+            }
+            int n = 2 * r + 1;
+            out[x * h + y] = 0xFF000000 | (red / n) << 16 | (green / n) << 8 | blue / n;
+        }
+    }
+
+    private android.graphics.Matrix fitMatrix(Bitmap b) {
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        m.setScale(screenW / (float) b.getWidth(), screenH / (float) b.getHeight());
+        return m;
     }
 
     private float need(int[] px, int w, int h, float x0, float y0, float x1, float y1, float reach, double ratio) {
