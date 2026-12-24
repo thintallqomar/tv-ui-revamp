@@ -182,6 +182,8 @@ POST `/api/key|media|volume|launch|input|type|off|pointer|tap|scroll`, `/setting
 - One build per change set; raise `-VersionCode`; install with `install.ps1`.
 - Keep `README.md` in step: features, firmware facts, build numbers.
 - New phone settings go through `/settings`, checked on the TV.
+- The app cards stack in a pile at rest and open while the user is choosing (`cardsOpen`,
+  `layoutCards`). Hidden cards must not take mouse clicks (`cardShows`): they lie over the pile.
 - The app cards are centred on the screen's height; the words on the left keep their own
   higher place (the user's choice). The greeting is one line plus the name (`setHeadline`):
   a third line runs into the weather. If the words move, move their zone in `veilFor` too.

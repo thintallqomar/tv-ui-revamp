@@ -55,11 +55,17 @@ remote**, then **Make a new code**. Every phone is disconnected until it is type
   Always dark (moon); pref `look_mode`, default automatic. The shade behind the
   words is set per photo so the text keeps WCAG contrast: 4.5:1 for small text,
   3:1 for the top-bar icons.
-- **App cards:** a loop, centred on the screen's height (the words on the left sit higher). The selected card sits in the first place and the others
-  follow to its right; after the last app the first ones come round again. Each
+- **App cards:** a loop, centred on the screen's height (the words on the left sit higher). At rest they are one pile
+  against the right margin: the selected card in front, thin edges of the next two
+  under it. Left or right opens them and steps in the same press: the selected card
+  stands in the first place, the others follow to its right, and after the last app
+  the first ones come round again. They stack again on moving to the top bar, on Back
+  or Home, or after 5 seconds without a press (`CARDS_CLOSE_MS`). OK on the pile opens
+  the front app. A mouse opens them by moving over them and closes them by leaving;
+  its wheel steps through the apps. While a card is being moved it says its place. Each
   card takes the colour of its app's banner, with white or dark text to suit.
-  Hold OK on a card to move or remove it. Each card's slide has its own animator,
-  separate from the focus lift, so fast presses never leave a card half-moved.
+  Hold OK on a card to move or remove it. Each card has one animator
+  (`layoutCards`), so fast presses never leave a card half-moved.
   Apps installed later can be added once by package (`ADDED_LATER`; both TV Bro builds). `LABELS` renames a card when two apps share a name.
 - **Home button:** opens this screen. Hold it for Control Centre.
 - **Sources button** (`KEYCODE_KEY_SOURCE`, and `KEYCODE_TV_INPUT`): opens this
@@ -69,9 +75,11 @@ remote**, then **Make a new code**. Every phone is disconnected until it is type
 - **Photos:** on a connected phone, open the Photos tab. The page lists the **Wallpaper** album (behind
   Home, folder `frame`) with a picker and a Remove button per photo, and sets how
   often the photo changes: 1, 5 (default), 15 or 30 minutes, or 1 hour (pref
-  `slide_min`, endpoint `/settings`). Every photo fills the screen; it is cropped
-  around any faces found (`android.media.FaceDetector`), otherwise around its
-  centre (upper part for portrait photos). Photos are kept on the TV only, newest
+  `slide_min`, endpoint `/settings`). Every photo shows whole and fills the
+  screen (`wholeScreen`): stretched by 8% at most, never cropped. Where its shape still
+  leaves room, the picture is carried on past its edges, mirrored at the join and
+  melting into a soft blur; square and tall photos stand at the right, so that part
+  lies behind the greeting. Wide photos (16:9) need none of this. Photos are kept on the TV only, newest
   60 per album.
 - **Phone app:** the same address is a web app made for the iPhone (Share, Add to
   Home Screen runs it full screen). Three tabs:
@@ -189,7 +197,7 @@ Needs the Android tools in `%LOCALAPPDATA%\Android` (JDK 17, SDK platform 34,
 build-tools 34.0.0, platform-tools). No Gradle.
 
     powershell -ExecutionPolicy Bypass -File probe.ps1 -Tv <tv-ip>     # checks the TV fits; changes nothing
-    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 65 -VersionName 4.45
+    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 74 -VersionName 4.54
     powershell -ExecutionPolicy Bypass -File install.ps1 -Tv <tv-ip>
     powershell -ExecutionPolicy Bypass -File tune.ps1 -Tv <tv-ip>      # keep-alive for Spotify, animations 0.5, compile apps
 
