@@ -352,12 +352,12 @@ select.field { -webkit-appearance: none; appearance: none; padding-right: 30px;
   <!-- Shown until the script runs; if the script ever fails, the reason appears here instead of a blank screen. -->
   <p class="lede" id="boot" style="padding-top:30vh;text-align:center;margin:0 auto">Connecting to your TV…</p>
 
-  <!-- First visit: the code shown on the TV. Scanning the TV's QR code fills it in. -->
+  <!-- First visit: the QR code only opens this page. The code is typed, so scanning alone gives no control. -->
   <section class="view" id="v-gate" aria-labelledby="gate-title">
     <div class="gate">
       <img class="mark" src="/icon.png" alt="">
       <h1 id="gate-title">Connect to your TV</h1>
-      <p class="lede" id="gate-lede">Scan the QR code on the TV's Home screen with your camera and this phone connects by itself. Or type the 4-digit code from Settings on a phone already connected; Lounge connects as soon as you type the last digit.</p>
+      <p class="lede" id="gate-lede">Type the TV's 4-digit code. The TV shows a new code once. After that, find it in Settings on a connected phone, or make a new one: hold Home on the TV remote and choose Phone remote.</p>
       <div class="digits" role="group" aria-label="TV code">
         <input inputmode="numeric" aria-label="Digit 1" aria-describedby="gate-lede gate-hint" autocomplete="one-time-code">
         <input inputmode="numeric" aria-label="Digit 2" aria-describedby="gate-hint">
@@ -482,7 +482,7 @@ select.field { -webkit-appearance: none; appearance: none; padding-right: 30px;
     <h2>This phone</h2>
     <div class="group">
       <div class="inline" style="align-items:center">
-        <div><div style="font-weight:600">Connected with code <span id="code-now"></span></div><div class="note" style="margin:2px 0 0">To keep Lounge on your home screen, tap Share, then Add to Home Screen.</div></div>
+        <div><div style="font-weight:600">Connected with code <span id="code-now"></span></div><div class="note" style="margin:2px 0 0">The TV won't show it again. Use it to add another phone. To keep Lounge on your home screen, tap Share, then Add to Home Screen.</div></div>
         <button class="secondary danger" id="forget" type="button" style="margin:0;width:auto;padding:0 16px">Forget</button>
       </div>
     </div>
@@ -528,7 +528,7 @@ select.field { -webkit-appearance: none; appearance: none; padding-right: 30px;
 <div class="sheet" id="s-forget" role="dialog" aria-modal="true" aria-labelledby="forget-title">
   <div class="grab"></div>
   <h3 id="forget-title" tabindex="-1">Forget this TV?</h3>
-  <p>To connect again, scan the QR code on the TV's Home screen.</p>
+  <p>To connect again, you type the code <strong id="forget-code"></strong>. Note it first: the TV won't show it again.</p>
   <button class="primary" id="forget-go" type="button" style="background:var(--danger);color:var(--ground)">Forget</button>
   <button class="secondary" type="button" data-close>Cancel</button>
 </div>
@@ -547,7 +547,9 @@ window.addEventListener('error', (e) => {
 
   // ---------- the code ----------
   const fromLink = new URLSearchParams(location.search).get('code');
-  if (fromLink && /^\d{4}$/.test(fromLink)) localStorage.setItem('frameCode', fromLink);
+  // A Home Screen app always starts with the code it was added with. Once the TV has a new code, that
+  // old one is refused and remembered here, so it cannot replace the new one typed since.
+  if (fromLink && /^\d{4}$/.test(fromLink) && fromLink !== localStorage.getItem('frameOld')) localStorage.setItem('frameCode', fromLink);
   let code = localStorage.getItem('frameCode') || '';
   // Add to Home Screen copies the address and the manifest, not Safari's storage, so both carry
   // the code: the Home Screen app then opens already connected.
@@ -635,6 +637,7 @@ window.addEventListener('error', (e) => {
     try {
       await call('/settings');
       localStorage.setItem('frameCode', c);
+      if (c === localStorage.getItem('frameOld')) localStorage.removeItem('frameOld');
       start();
     } catch (e) {
       if (e.message !== 'code') showGate("Can't reach the TV. Check it's on and on this Wi-Fi.");
@@ -642,8 +645,9 @@ window.addEventListener('error', (e) => {
   }
   function badCode() {
     localStorage.removeItem('frameCode');
+    if (fromLink && fromLink === code) localStorage.setItem('frameOld', code);
     code = ''; carryCode();
-    showGate("That code didn't match. Scan the QR code on the TV instead.");
+    showGate("That code isn't right. Check Settings on a connected phone, or make a new code on the TV.");
   }
 
   // ---------- tabs ----------
@@ -1071,7 +1075,7 @@ window.addEventListener('error', (e) => {
   }
   ['#name', '#b-day', '#b-month'].forEach((s) => { $(s).addEventListener('input', dirty); $(s).addEventListener('change', dirty); });
   async function loadSettings() {
-    $('#code-now').textContent = code;
+    $('#code-now').textContent = $('#forget-code').textContent = code;
     try { showSettings(await call('/settings')); } catch (_) {}
   }
   async function setting(q, said) {

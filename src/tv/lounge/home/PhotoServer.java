@@ -91,7 +91,11 @@ final class PhotoServer {
 
     private final Context app;
     private final File dir, showDir;
-    private final String code;
+    private volatile String code;
+    /** A new code no phone has used yet: Home shows it until one connects or the owner closes it. */
+    private volatile boolean codeUnused;
+    /** Told when the first phone connects with a new code. */
+    static volatile Runnable codeUsed;
     // One thread per allowed connection: Safari opens up to 6 at once and may leave some idle,
     // which must never delay a key press. MAX_OPEN caps it.
     private final ExecutorService workers = Executors.newFixedThreadPool(MAX_OPEN);
@@ -120,11 +124,28 @@ final class PhotoServer {
         showDir.mkdirs();
         SharedPreferences prefs = app.getSharedPreferences("home", Context.MODE_PRIVATE);
         String saved = prefs.getString("frame_code", null);
-        if (saved == null) {
-            saved = String.format(Locale.ROOT, "%04d", new SecureRandom().nextInt(10000));
-            prefs.edit().putString("frame_code", saved).apply();
-        }
+        if (saved == null) saved = newCode();
+        else codeUnused = prefs.getBoolean("code_unused", false);
         code = saved;
+    }
+
+    /** Makes and keeps a new code. Every phone, the owner's included, must then type it again. */
+    String newCode() { // not synchronized: it must not wait for a photo being saved
+        String made;
+        do made = String.format(Locale.ROOT, "%04d", new SecureRandom().nextInt(10000)); while (made.equals(code));
+        app.getSharedPreferences("home", Context.MODE_PRIVATE).edit()
+                .putString("frame_code", made).putBoolean("code_unused", true).apply();
+        code = made;
+        codeUnused = true;
+        return made;
+    }
+
+    boolean codeUnused() { return codeUnused; }
+
+    /** From now on the TV never shows this code again; only a new one. */
+    void codeSeen() {
+        codeUnused = false;
+        app.getSharedPreferences("home", Context.MODE_PRIVATE).edit().putBoolean("code_unused", false).apply();
     }
 
     String code() { return code; }
@@ -230,7 +251,7 @@ final class PhotoServer {
                 // start without the code. With the right code the manifest starts the app with it.
                 // (Checked like any other code, so this cannot be used to guess it.)
                 String start = given != null && checkCode(socket.getInetAddress().getHostAddress(), given) == 200
-                        ? "/?code=" + code : "/";
+                        ? "/?code=" + given : "/";
                 send(out, 200, "application/manifest+json", bytes(MANIFEST.replace("\"start_url\":\"/\"", "\"start_url\":\"" + start + "\"")));
                 return;
             }
@@ -436,7 +457,15 @@ final class PhotoServer {
         long now = SystemClock.elapsedRealtime();
         Tries t = tries.get(from);
         if (t != null && now < t.lockedUntil) return 429;
-        if (code.equals(given)) { tries.remove(from); return 200; }
+        if (code.equals(given)) {
+            tries.remove(from);
+            if (codeUnused) {
+                codeSeen();
+                Runnable r = codeUsed;
+                if (r != null) r.run();
+            }
+            return 200;
+        }
         if (t == null) {
             if (tries.size() > 256) tries.clear(); // bounded memory
             tries.put(from, t = new Tries());

@@ -23,11 +23,24 @@ on, anyone on your network may be able to control the TV, so turn it off when yo
 
 Your signing key is made on the first build, in `keys\`. Keep it, and never share it.
 
+## Connect a phone
+
+1. The first time Lounge runs, a banner on Home shows a QR code and a 4-digit code.
+2. On a phone on the same Wi-Fi, scan the QR code, then type the code.
+3. On an iPhone, then tap Share, Add to Home Screen.
+
+**The TV shows a code only once.** The banner goes when the first phone connects or you
+close it; the code then stays in Settings on that phone, where you find it to add another.
+Scanning alone gives no control, so a visitor needs the code from you.
+
+Lost the code, or want to remove a phone? Hold Home on the TV remote, choose **Phone
+remote**, then **Make a new code**. Every phone is disconnected until it is typed again.
+
 ## What it does
 
 - **Home:** your photos fill the background; time, greeting, date and weather on
   the left; favourite apps as cards on the right; Apps, TV inputs, Wi-Fi and
-  Settings along the top; a QR code bottom right for sending photos.
+  Settings along the top; a QR code bottom right for the phone remote.
 - **Light and dark:** dark after sunset, light after sunrise (times from the
   weather forecast; 07:00 to 18:30 until the first forecast). The words over the
   photo are white in both looks, as on the iPhone lock screen and Apple TV: dark
@@ -53,8 +66,7 @@ Your signing key is made on the first build, in `keys\`. Keep it, and never shar
   app's input list (HDMI, AV, aerial). Inputs play full screen in a see-through
   screen; Back returns to Android and Home.
 - **TV setup button** (`KEYCODE_KEY_TVSETUP`): opens Control Centre.
-- **Photos:** on a phone on the same Wi-Fi, scan the QR code (or open the address
-  under it and enter the code). The page lists the **Wallpaper** album (behind
+- **Photos:** on a connected phone, open the Photos tab. The page lists the **Wallpaper** album (behind
   Home, folder `frame`) with a picker and a Remove button per photo, and sets how
   often the photo changes: 1, 5 (default), 15 or 30 minutes, or 1 hour (pref
   `slide_min`, endpoint `/settings`). Every photo fills the screen; it is cropped
@@ -78,8 +90,9 @@ Your signing key is made on the first build, in `keys\`. Keep it, and never shar
   top bar (Home, Search, Your Library, profile), so its tiles are chosen from the
   Spotify app on the phone instead (Spotify Connect: pick the TV as the device).
 
-  Home shows the QR code and address only, not the code: the QR code carries it
-  and the phone app keeps it. A connected phone shows it under Settings.
+  The QR code holds the address only. The code is random and made on the TV
+  (pref `frame_code`). `code_unused` stays true until a phone uses it or the owner closes
+  the banner (`showCodeBanner`), so a power cut before then brings the banner back.
 
   On Home the phone's keys act like the remote. In other apps they move focus
   through the accessibility service, so they work where the app uses normal
@@ -176,7 +189,7 @@ Needs the Android tools in `%LOCALAPPDATA%\Android` (JDK 17, SDK platform 34,
 build-tools 34.0.0, platform-tools). No Gradle.
 
     powershell -ExecutionPolicy Bypass -File probe.ps1 -Tv <tv-ip>     # checks the TV fits; changes nothing
-    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 63 -VersionName 4.43
+    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 65 -VersionName 4.45
     powershell -ExecutionPolicy Bypass -File install.ps1 -Tv <tv-ip>
     powershell -ExecutionPolicy Bypass -File tune.ps1 -Tv <tv-ip>      # keep-alive for Spotify, animations 0.5, compile apps
 
@@ -194,6 +207,7 @@ over the old version.
   also presses keys, pauses music and switches inputs; it stops if the TV is in use.
 - `tools\mock-server.py`: the phone page with made-up data, no TV needed.
 - `tools\phone-shots.mjs`: pictures of the phone page at any size, and whether it scrolls.
+- `tools\test-code.mjs`: checks that scanning alone gives no control, and code changes.
 - `tools\demo.py`: `build\remote-demo.html`, a copy to share that talks to no TV.
 
 ## Clean-up done on <tv-ip>

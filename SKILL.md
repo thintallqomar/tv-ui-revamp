@@ -73,7 +73,9 @@ disconnect/connect retry loop (3-4 tries) and re-check before assuming a step fa
    favourites go in `ADDED_LATER`; two apps with the same name get one in `LABELS`.
    No pirate streaming apps.
 8. **Verify** (checklist below), then show the user the phone remote (scan the QR
-   code on Home; Share, Add to Home Screen) and the light/dark button.
+   code in the first-run banner, type the code beside it, Share, Add to Home Screen; tell
+   them the TV shows that code only once and their phone keeps it under Settings)
+   and the light/dark button.
 9. **ADB off** only when the user says so: `settings put global adb_enabled 0`, then the
    user switches DEBUG off in the factory menu.
 
@@ -86,7 +88,8 @@ disconnect/connect retry loop (3-4 tries) and re-check before assuming a step fa
 - `logcat -d -b crash` has nothing from tv.lounge.
 - `tools\test-tv.ps1 -Tv <ip> -Code <code>` passes. Read-only by default. `-Full` also
   presses keys, pauses music, switches input and locks this PC out for a minute; it stops
-  by itself if the TV is in use. The code is not on Home: ask the user (phone, Settings).
+  by itself if the TV is in use. The user reads the code from Settings on their phone.
+  Connect their phone first: the first right code, this test's included, closes the banner.
 - Frame time: `dumpsys gfxinfo tv.lounge.home reset`, user moves between cards, then
   `dumpsys gfxinfo tv.lounge.home`. Under 50 ms median is the best this class of GPU
   (Mali-450) has managed.
@@ -146,7 +149,13 @@ POST `/api/key|media|volume|launch|input|type|off|pointer|tap|scroll`, `/setting
   hour; 12 connections at most; settings are all checked before any is saved.
 - Never a blank screen: `#boot` shows until the script runs, and shows any script error.
 - `carryCode()` puts the code in the address and manifest, because an iPhone Home Screen app
-  does not share Safari's storage. Home shows the QR code and address, never the code.
+  does not share Safari's storage.
+- **Scanning must never give control.** The QR code holds the address only and the code is
+  typed, so a visitor needs the owner's go-ahead. Never put the code in the QR code. The
+  TV shows a code once, in the banner (`showCodeBanner`), until a phone connects or the
+  owner closes it. Control Centre, Phone remote only makes a new code, which disconnects
+  every phone; it must never show the current one, or a visitor could quietly read it. After changing this, run `node tools\test-code.mjs
+  <chrome.exe>` with the mock server running.
 - The Remote tab fits one screen without scrolling: the pad takes the height left over
   (`#v-remote > .pad`). A new row makes the pad smaller, so check short screens.
 

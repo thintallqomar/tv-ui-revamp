@@ -496,6 +496,7 @@ public class HomeActivity extends Activity {
                 lookPill.setContentDescription(lookLabel());
             }
         });
+        PhotoServer.codeUsed = () -> runOnUiThread(this::phoneConnected);
         front = this;
         loadSlides(false);
         updateQr();
@@ -513,11 +514,13 @@ public class HomeActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        hideCodeBanner();
         if (waiting) return;
         resumed = false;
         PhotoServer.listener = null;
         PhotoServer.intervalChanged = null;
         PhotoServer.lookChanged = null;
+        PhotoServer.codeUsed = null;
         if (front == this) front = null;
         handler.removeCallbacks(nextSlide);
         handler.removeCallbacks(idleCheck);
@@ -1097,7 +1100,7 @@ public class HomeActivity extends Activity {
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
         TextView label = text(14, fgFaint, 500);
-        label.setText("Send photos from your phone");
+        label.setText("Phone remote and photos");
         qrCode = text(18, fg, 500);
         qrCode.setPadding(0, dp(6), 0, 0);
         words.addView(label);
@@ -1584,9 +1587,146 @@ public class HomeActivity extends Activity {
         addControlButton("TV inputs", this::openInputs);
         if (SCREENSAVER) addControlButton("Photos", this::startAmbient);
         addControlButton("Settings", this::openSettings);
+        addControlButton("Phone remote", this::phoneRemote);
         addControlButton("Screen share", () -> openPackage("com.hisilicon.miracast"));
         addControlButton("Close", () -> { });
         return control;
+    }
+
+    // ------------------------------------------------------------------ the phone code
+    // The TV shows a code once: in this banner, from the moment it is made until the first phone
+    // connects or the owner closes it. After that it is only in Settings on a connected phone.
+    // Control Centre can make a new one, never show the old one, so a visitor holding the TV
+    // remote cannot quietly read it.
+
+    private android.app.Dialog codeBanner;
+    private AlertDialog codeQuestion;
+
+    private void showCodeBanner() {
+        if (codeBanner != null || isFinishing() || !photos.codeUnused()) return;
+        String address = PhotoServer.address();
+        if (address == null) return; // no network yet: updateQr asks again when there is one
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(28), dp(24), dp(32), dp(24));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF1A1A1A);
+        bg.setCornerRadius(dp(28));
+        row.setBackground(bg);
+
+        ImageView qr = new ImageView(this);
+        GradientDrawable tile = new GradientDrawable();
+        tile.setColor(WHITE);
+        tile.setCornerRadius(dp(12));
+        qr.setBackground(tile);
+        qr.setPadding(dp(6), dp(6), dp(6), dp(6));
+        BitmapDrawable d = new BitmapDrawable(getResources(), Qr.bitmap("http://" + address + "/", 4, 2));
+        d.setFilterBitmap(false);
+        qr.setImageDrawable(d);
+        row.addView(qr, new LinearLayout.LayoutParams(dp(140), dp(140)));
+
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        TextView title = text(28, WHITE, 600);
+        title.setText("Connect your phone");
+        TextView steps = text(18, WHITE, 500);
+        steps.setText("Scan with a phone on this Wi-Fi, then type the code.");
+        steps.setPadding(0, dp(10), 0, 0);
+        TextView safe = text(16, withAlpha(WHITE, 0.75f), 500);
+        safe.setText("Keep it safe. The TV shows this code only once; your phone keeps it.");
+        safe.setPadding(0, dp(8), 0, 0);
+        words.addView(title);
+        words.addView(steps);
+        words.addView(safe);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, -2, 1);
+        wlp.leftMargin = dp(28);
+        row.addView(words, wlp);
+
+        TextView number = text(64, WHITE, 600);
+        number.setFontFeatureSettings("tnum");
+        number.setLetterSpacing(0.08f);
+        number.setSingleLine(true);
+        number.setText(photos.code());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+        clp.leftMargin = dp(28);
+        clp.rightMargin = dp(28);
+        row.addView(number, clp);
+
+        TextView close = text(19, DARK_TEXT, 600);
+        close.setText("Close");
+        close.setPadding(dp(26), dp(16), dp(26), dp(16));
+        GradientDrawable cbg = new GradientDrawable();
+        cbg.setColor(WHITE);
+        cbg.setCornerRadius(dp(16));
+        close.setBackground(cbg);
+        close.setFocusable(true);
+        close.setOnClickListener(v -> askCloseCode());
+        row.addView(close);
+
+        android.app.Dialog b = new android.app.Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
+        b.setContentView(row);
+        b.setCancelable(false);
+        b.setOnKeyListener((x, k, e) -> {
+            if (k != KeyEvent.KEYCODE_BACK) return false;
+            if (e.getAction() == KeyEvent.ACTION_UP) askCloseCode();
+            return true;
+        });
+        android.view.Window w = b.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setGravity(Gravity.BOTTOM);
+            w.setDimAmount(0.45f);
+            android.view.WindowManager.LayoutParams a = w.getAttributes();
+            a.width = screenW - 2 * dp(48);
+            a.height = -2;
+            a.y = dp(36);
+            w.setAttributes(a);
+        }
+        codeBanner = b;
+        b.show();
+        close.requestFocus();
+    }
+
+    private void askCloseCode() {
+        if (codeQuestion != null) return;
+        codeQuestion = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("No phone is connected yet")
+                .setMessage("The TV won't show this code again. To connect a phone later, hold Home, choose "
+                        + "Phone remote and make a new code.")
+                .setPositiveButton("Keep showing it", null)
+                .setNegativeButton("Close", (d, which) -> { photos.codeSeen(); hideCodeBanner(); })
+                .setOnDismissListener(d -> codeQuestion = null)
+                .show();
+    }
+
+    /** Takes the banner down. While the code is still unused, it comes back when Home shows again. */
+    private void hideCodeBanner() {
+        if (codeQuestion != null) codeQuestion.dismiss();
+        if (codeBanner != null) codeBanner.dismiss();
+        codeBanner = null;
+    }
+
+    private void phoneConnected() {
+        if (codeBanner == null) return;
+        hideCodeBanner();
+        android.widget.Toast.makeText(this, "Phone connected. The code is in its Settings.", android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    /** Control Centre, Phone remote. */
+    private void phoneRemote() {
+        if (photos.codeUnused()) { showCodeBanner(); return; }
+        if (codeQuestion != null) return;
+        codeQuestion = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Phone remote")
+                .setMessage("To add a phone, scan the QR code on Home and type the code. The code is in "
+                        + "Settings on a phone that is already connected.\n\n"
+                        + "Lost it, or want to remove a phone? Make a new code. Every phone is then "
+                        + "disconnected, yours too, until you type the new code on it.")
+                .setPositiveButton("Done", null)
+                .setNegativeButton("Make a new code", (d, which) -> { photos.newCode(); handler.post(this::showCodeBanner); })
+                .setOnDismissListener(d -> codeQuestion = null)
+                .show();
     }
 
     private void addControlButton(String label, Runnable action) {
@@ -1958,10 +2098,12 @@ public class HomeActivity extends Activity {
         String address = PhotoServer.address();
         if (address == null) { qrBox.setVisibility(View.GONE); return; }
         qrBox.setVisibility(View.VISIBLE);
-        // No code on screen: the QR code carries it, and the phone app keeps it after one scan.
+        if (resumed) showCodeBanner();
+        // The QR code opens the page and no more. The code is not in it, so a visitor who scans it
+        // cannot use the TV: the owner types the code, which the TV shows once (showCodeBanner).
         qrCode.setText("Scan, or open " + address);
         qrCode.setLineSpacing(dp(4), 1f);
-        String url = "http://" + address + "/?code=" + photos.code();
+        String url = "http://" + address + "/";
         if (url.equals(qrFor)) return;
         qrFor = url;
         try {
