@@ -563,26 +563,46 @@ window.addEventListener('error', (e) => {
   // ---------- talking to the TV ----------
   const url = (path, q = {}) => path + '?' + new URLSearchParams({ code, ...q });
   let lostShown = false;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // The TV's Wi-Fi can drop for a few seconds. `retries` rides out such a drop: it waits and
+  // tries again, but only when the connection itself failed (a TypeError). A real answer from
+  // the TV — a wrong code, or a file it won't take — is never retried.
   async function call(path, q, opts = {}) {
-    try {
-      const r = await fetch(url(path, q), { cache: 'no-store', ...opts });
-      online(true);
-      if (r.status === 403) { badCode(); throw new Error('code'); }
-      if (r.status === 429) { toast('Too many wrong codes. Wait a minute.'); throw new Error('locked'); }
-      if (!r.ok) throw new Error(String(r.status));
-      return r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
-    } catch (e) {
-      if (e instanceof TypeError) online(false);
-      throw e;
+    const { retries = 0, ...init } = opts;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const r = await fetch(url(path, q), { cache: 'no-store', ...init });
+        online(true);
+        if (r.status === 403) { badCode(); throw new Error('code'); }
+        if (r.status === 429) { toast('Too many wrong codes. Wait a minute.'); throw new Error('locked'); }
+        if (!r.ok) throw new Error(String(r.status));
+        return r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
+      } catch (e) {
+        if (e instanceof TypeError) {
+          online(false);
+          if (attempt < retries) { await wait(Math.min(4000, 700 * (attempt + 1))); continue; }
+        }
+        throw e;
+      }
     }
   }
   const post = (path, q) => call(path, q, { method: 'POST' });
 
+  // While the TV is unreachable, keep checking quietly so the page comes back by itself, on any
+  // tab, without the person doing anything. A reply of any kind means the TV is back.
+  let reconnectTimer = null;
+  async function reconnectCheck() {
+    reconnectTimer = null;
+    try { await fetch(url('/list', { album: 'home' }), { cache: 'no-store' }); online(true); }
+    catch (_) { reconnectTimer = setTimeout(reconnectCheck, 2500); }
+  }
+
   function online(ok) {
     $('#dot').className = 'dot ' + (ok ? 'live' : 'lost');
-    $('#conn').textContent = ok ? '' : 'Not connected';
-    if (!ok && !lostShown) { lostShown = true; toast("Can't reach the TV. Is it on, and on the same Wi-Fi?"); }
-    if (ok) lostShown = false;
+    $('#conn').textContent = ok ? '' : 'Reconnecting…';
+    if (!ok && !lostShown) { lostShown = true; toast('Lost the TV. Trying to reconnect — check the TV is on.'); }
+    if (ok) { lostShown = false; if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; } }
+    else if (!reconnectTimer) reconnectTimer = setTimeout(reconnectCheck, 2500);
   }
 
   // Keys go one after another, in the order pressed.
@@ -996,12 +1016,15 @@ window.addEventListener('error', (e) => {
       sub.textContent = 'Keep this page open';
       try {
         const body = await shrink(f);
-        await call('/upload', { album: 'home' }, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body });
+        // Ride out a Wi-Fi drop: the upload waits and tries again on its own.
+        await call('/upload', { album: 'home' }, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body, retries: 6 });
         sent++;
         bar.style.width = (sent / files.length * 100) + '%';
-      } catch (_) {
-        toast("Couldn't send " + f.name + '. Try another photo.');
-        break;
+      } catch (e) {
+        // The TV is unreachable even after retrying: stop, and let them pick up where it left off.
+        if (e instanceof TypeError) { toast('TV offline. Add the rest once it is back.'); break; }
+        // One photo the TV would not take: skip it and carry on with the others.
+        toast("Couldn't send that one. Skipping it.");
       }
     }
     word.textContent = 'Add photos';
