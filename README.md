@@ -26,8 +26,27 @@ Your signing key is made on the first build, in `keys\`. Keep it, and never shar
 ## Connect a phone
 
 1. The first time Lounge runs, a banner on Home shows a QR code and a 4-digit code.
-2. On a phone on the same Wi-Fi, scan the QR code, then type the code.
-3. On an iPhone, then tap Share, Add to Home Screen.
+2. On a phone on the same Wi-Fi, scan the QR code. It opens the setup page at
+   `http://<tv>:8765`.
+3. Tap **Install the Lounge certificate**, then on an iPhone: Settings → Profile Downloaded →
+   Install, and Settings → General → About → Certificate Trust Settings → turn on
+   **Lounge Home CA**. Check the code on the page matches **Check code** under the QR on the TV.
+4. Tap **Open the remote** (`https://<tv>:8766`), type the 4-digit code, then Share → Add to
+   Home Screen.
+
+The remote is served over HTTPS with a certificate the TV issues itself (`HomeCert`,
+`HomeKeys`, `HomeTls`; keys in the app's private files, never sent anywhere). So the phone
+shows no security warning, keeps its own copy of the remote (it opens at once, even with the
+TV off, and says "TV is off or asleep"), and reconnects by itself. Plain HTTP serves only the
+setup page and the public certificate; every control needs HTTPS and the code.
+
+Reserve the TV's address in the router (DHCP reservation), so it keeps the same address. If
+it changes anyway, the TV issues a certificate for the new address, and the remote looks for
+the TV nearby and switches only to a TV with the same home certificate that accepts its code.
+
+Tests: `tools/test-cert.ps1` (certificates, on this PC), `node tools/test-tls.mjs <tv> [code]`
+(the TV's HTTPS server), and with `python tools/mock-server.py` running,
+`node tools/test-offline.mjs <chrome>` and `node tools/test-scan.mjs <chrome>`.
 
 **The TV shows a code only once.** The banner goes when the first phone connects or you
 close it; the code then stays in Settings on that phone, where you find it to add another.
