@@ -38,6 +38,8 @@ import java.util.concurrent.Executors;
 final class PhotoServer {
 
     static final int PORT = 8765;
+    /** The same pages over HTTPS, with the TV's own certificate (HomeTls). */
+    static final int TLS_PORT = 8766;
     static final int MAX_PHOTOS = 60;
     static final int MAX_BYTES = 15 * 1024 * 1024;
     static final int MAX_SIDE = 1600;
@@ -189,11 +191,17 @@ final class PhotoServer {
     }
 
     private void start() {
+        listen(PORT, false);
+        listen(TLS_PORT, true);
+    }
+
+    /** Accepts on one port. tls: the connection becomes HTTPS in its worker (HomeTls), never here. */
+    private void listen(int port, boolean tls) {
         Thread t = new Thread(() -> {
             while (true) {
                 try (ServerSocket server = new ServerSocket()) {
                     server.setReuseAddress(true);
-                    server.bind(new InetSocketAddress(PORT));
+                    server.bind(new InetSocketAddress(port));
                     while (true) {
                         Socket s = server.accept();
                         // Home network only: refuse anything that is not a local address.
@@ -203,18 +211,37 @@ final class PhotoServer {
                             try { s.close(); } catch (IOException ignored) { }
                             continue;
                         }
-                        workers.execute(() -> { try { handle(s); } finally { open.release(); } });
+                        workers.execute(() -> { try { handle(s, tls); } finally { open.release(); } });
                     }
                 } catch (IOException e) {
                     SystemClock.sleep(5000); // port busy or network down: try again shortly
                 }
             }
-        }, "photo-server");
+        }, tls ? "photo-server-tls" : "photo-server");
         t.setDaemon(true);
         t.start();
     }
 
     // ------------------------------------------------------------------ HTTP
+
+    /** tls: wrap and finish the handshake here, in the worker, within the same 5 s as a request head. */
+    private void handle(Socket s, boolean tls) {
+        Socket socket = s;
+        if (tls) {
+            try {
+                s.setSoTimeout(5000);
+                javax.net.ssl.SSLSocket t = HomeTls.wrap(app, s);
+                socket = t;
+                t.startHandshake();
+            } catch (IOException e) {
+                android.util.Log.w("Lounge", "https handshake: " + e.getMessage());
+                try { socket.close(); } catch (IOException ignored) { }
+                try { s.close(); } catch (IOException ignored) { }
+                return;
+            }
+        }
+        handle(socket);
+    }
 
     private void handle(Socket s) {
         try (Socket socket = s) {
@@ -257,6 +284,13 @@ final class PhotoServer {
             }
             if ("GET".equals(method) && "/icon.png".equals(path)) {
                 send(out, 200, "image/png", appIcon(), true);
+                return;
+            }
+            if ("GET".equals(method) && "/ca.crt".equals(path)) {
+                // The home CA's public certificate, for a phone to install and trust. Never a key.
+                byte[] ca = HomeTls.caDer(app);
+                if (ca == null) send(out, 503, "text/plain", bytes("Not ready"));
+                else send(out, 200, "application/x-x509-ca-cert", ca);
                 return;
             }
             if ("GET".equals(method) && "/font.ttf".equals(path)) {
@@ -595,7 +629,7 @@ final class PhotoServer {
         String reason = status == 200 ? "OK" : status == 403 ? "Forbidden" : status == 404 ? "Not Found"
                 : status == 400 ? "Bad Request"
                 : status == 413 ? "Payload Too Large" : status == 415 ? "Unsupported Media Type"
-                : status == 429 ? "Too Many Requests" : "Bad Request";
+                : status == 429 ? "Too Many Requests" : status == 503 ? "Service Unavailable" : "Bad Request";
         String head = "HTTP/1.1 " + status + " " + reason + "\r\n"
                 + "Content-Type: " + type + "\r\n"
                 + "Content-Length: " + body.length + "\r\n"
