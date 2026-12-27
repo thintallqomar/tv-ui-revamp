@@ -134,6 +134,12 @@ p.lede { color: var(--soft); margin: 0 0 22px; max-width: 34ch; }
 .dot.live { background: var(--live); box-shadow: 0 0 0 4px color-mix(in srgb, var(--live) 16%, transparent); }
 .dot.lost { background: var(--danger); }
 .conn { color: var(--danger); font-size: 13px; font-weight: 600; }
+.offline-banner { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 14px; padding: 12px 16px;
+  border-radius: var(--r-m); background: var(--raised); border: 1px solid var(--line); }
+.offline-banner b { font-weight: 700; font-size: 15px; }
+.offline-banner span { color: var(--soft); font-size: 14px; }
+.offline-banner[hidden] { display: none; }
+body.offline #v-remote button, body.offline #v-remote .pad { opacity: .4; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .chip {
   height: 44px; padding: 0 14px; border-radius: 20px; display: inline-flex; align-items: center; gap: 8px;
@@ -377,6 +383,7 @@ select.field { -webkit-appearance: none; appearance: none; padding-right: 30px;
         <button class="chip" id="kb-open" type="button"><svg><use href="#i-type"/></svg>Type</button>
       </div>
     </div>
+    <div class="offline-banner" id="offline" role="status" hidden><b>TV is off or asleep</b><span id="offline-sub">Reconnecting by itself…</span></div>
 
     <div class="playing" id="playing" hidden>
       <div class="what"><div class="t" id="p-title"></div><div class="a" id="p-sub"></div></div>
@@ -559,6 +566,8 @@ window.addEventListener('error', (e) => {
     $('link[rel=manifest]').href = '/manifest.webmanifest' + q;
   }
   $('#boot').hidden = true;
+  // Keep this page on the phone (res/raw/sw.js) so it opens at once, even with the TV off.
+  if (window.isSecureContext && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
   // ---------- talking to the TV ----------
   const url = (path, q = {}) => path + '?' + new URLSearchParams({ code, ...q });
@@ -597,11 +606,14 @@ window.addEventListener('error', (e) => {
     catch (_) { reconnectTimer = setTimeout(reconnectCheck, 2500); }
   }
 
+  // While the TV doesn't answer, the banner says so and the controls are dimmed. It goes by itself.
   function online(ok) {
     $('#dot').className = 'dot ' + (ok ? 'live' : 'lost');
-    $('#conn').textContent = ok ? '' : 'Reconnecting…';
-    if (!ok && !lostShown) { lostShown = true; toast('Lost the TV. Trying to reconnect — check the TV is on.'); }
-    if (ok) { lostShown = false; if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; } }
+    $('#conn').textContent = '';
+    document.body.classList.toggle('offline', !ok);
+    $('#offline').hidden = ok;
+    lostShown = !ok;
+    if (ok) { if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; } }
     else if (!reconnectTimer) reconnectTimer = setTimeout(reconnectCheck, 2500);
   }
 
@@ -609,6 +621,8 @@ window.addEventListener('error', (e) => {
   let queue = Promise.resolve();
   let warned = false;
   function send(path, q) {
+    // A tap while the TV is unreachable is never silently lost: say it wasn't sent.
+    if (lostShown) { toast("TV is off or asleep. That tap wasn't sent."); return; }
     queue = queue.then(() => post(path, q).then((r) => {
       if (path === '/api/key' && r && r.ok === false && !warned) {
         warned = true;

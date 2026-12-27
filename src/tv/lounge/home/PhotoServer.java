@@ -335,6 +335,11 @@ final class PhotoServer {
                 else send(out, 200, "application/x-x509-ca-cert", ca);
                 return;
             }
+            if ("GET".equals(method) && "/sw.js".equals(path)) {
+                // The service worker that keeps the remote on the phone. Checked again on every open.
+                send(out, 200, "text/javascript", serviceWorker(), false);
+                return;
+            }
             if ("GET".equals(method) && "/font.ttf".equals(path)) {
                 send(out, 200, "font/ttf", font(), true);
                 return;
@@ -648,6 +653,20 @@ final class PhotoServer {
             if (eq > 0 && part.substring(0, eq).equals(key)) return part.substring(eq + 1);
         }
         return null;
+    }
+
+    /** res/raw/sw.js with this build's version, so a new build makes phones refresh their copy. */
+    private byte[] serviceWorker() throws IOException {
+        long build;
+        try { build = app.getPackageManager().getPackageInfo(app.getPackageName(), 0).getLongVersionCode(); }
+        catch (Exception e) { build = 0; }
+        try (InputStream raw = app.getResources().openRawResource(R.raw.sw)) {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[4096];
+            int n;
+            while ((n = raw.read(chunk)) > 0) buf.write(chunk, 0, n);
+            return bytes(new String(buf.toByteArray(), StandardCharsets.UTF_8).replace("__BUILD__", String.valueOf(build)));
+        }
     }
 
     /** The HTTP setup page: install the home certificate, check its code, open the secure remote. */

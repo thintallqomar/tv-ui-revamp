@@ -24,7 +24,8 @@ def photo(i):
             % hues[i % 6]).encode()
 
 CODE = ["0000"]  # checked as on the TV; GET /mock/code?set=1111 changes it, as "New code" does there
-OPEN = ("/", "/font.ttf", "/icon.png", "/manifest.webmanifest")
+OPEN = ("/", "/font.ttf", "/icon.png", "/manifest.webmanifest", "/sw.js")
+SW = os.path.join(ROOT, "res", "raw", "sw.js")
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -37,6 +38,7 @@ class H(BaseHTTPRequestHandler):
         if p not in OPEN and q.get("code") != CODE: return self.out(b"Wrong code", "text/plain", 403)
         if p == "/": return self.out(open(PAGE, "rb").read(), "text/html; charset=utf-8")
         if p == "/font.ttf": return self.out(open(FONT, "rb").read(), "font/ttf")
+        if p == "/sw.js": return self.out(open(SW, "rb").read().replace(b"__BUILD__", b"dev"), "text/javascript")
         if p == "/icon.png": return self.out(b'<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180"><rect width="180" height="180" fill="#13203A"/><path d="M90 41 139 83v56h-30v-34H71v34H41V83z" fill="#F5B54A"/></svg>', "image/svg+xml")
         if p == "/manifest.webmanifest": return self.out({"name": "Lounge"})
         if p == "/settings": return self.out(STATE)
