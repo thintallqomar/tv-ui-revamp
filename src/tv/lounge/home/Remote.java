@@ -217,13 +217,25 @@ final class Remote {
         }
         j.append("\"look\":").append(str(prefs.getString("look_mode", "auto")))
                 .append(",\"remote\":").append(KeyService.running != null)
-                .append(",\"home\":").append(HomeActivity.front != null).append('}');
+                .append(",\"home\":").append(HomeActivity.front != null)
+                // Goes up whenever an app is installed, updated or removed, so the phone reloads its apps.
+                .append(",\"apps\":").append(appsSeq(c)).append('}');
         return j.toString();
     }
 
     // ------------------------------------------------------------------ apps
 
-    /** Every app that opens on a TV: Home's cards first, in their order, then the rest by name. */
+    /** Android's count of package changes since boot (0 if it can't tell). */
+    private static int appsSeq(Context c) {
+        try {
+            android.content.pm.ChangedPackages cp = c.getPackageManager().getChangedPackages(0);
+            return cp == null ? 0 : cp.getSequenceNumber();
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    /** Every app that opens on a TV, by name. "card" says which are on Home. */
     static String apps(Context c) {
         PackageManager pm = c.getPackageManager();
         List<ResolveInfo> found = pm.queryIntentActivities(
@@ -238,15 +250,9 @@ final class Remote {
         rest.sort((a, b) -> a[1].compareToIgnoreCase(b[1]));
         List<String> cards = HomeActivity.homeCards(c);
         StringBuilder j = new StringBuilder("[");
-        for (String p : cards) {
-            if (!seen.contains(p)) continue;
-            j.append(j.length() > 1 ? "," : "").append("{\"pkg\":").append(str(p))
-                    .append(",\"name\":").append(str(label(c, p))).append(",\"card\":true}");
-        }
         for (String[] a : rest) {
-            if (cards.contains(a[0])) continue;
             j.append(j.length() > 1 ? "," : "").append("{\"pkg\":").append(str(a[0]))
-                    .append(",\"name\":").append(str(a[1])).append(",\"card\":false}");
+                    .append(",\"name\":").append(str(a[1])).append(",\"card\":").append(cards.contains(a[0])).append('}');
         }
         return j.append(']').toString();
     }

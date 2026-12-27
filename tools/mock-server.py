@@ -23,6 +23,7 @@ def photo(i):
             '<stop offset="0" stop-color="%s"/><stop offset="1" stop-color="#111"/></linearGradient></defs><rect width="360" height="360" fill="url(#g)"/></svg>'
             % hues[i % 6]).encode()
 
+SEQ = [1]  # the TV's "packages changed" counter
 CODE = ["0000"]  # checked as on the TV; GET /mock/code?set=1111 changes it, as "New code" does there
 OPEN = ("/", "/font.ttf", "/icon.png", "/manifest.webmanifest", "/sw.js", "/api/hello")
 SW = os.path.join(ROOT, "res", "raw", "sw.js")
@@ -35,6 +36,8 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); q = parse_qs(u.query); p = u.path
         if p == "/mock/code": CODE[0] = q["set"][0]; return self.out({"ok": True})
+        if p == "/mock/install":  # as installing an app on the TV: a new app and a new package counter
+            APPS.append(["com.z" + str(len(APPS)), q["name"][0]]); SEQ[0] += 1; return self.out({"ok": True})
         if p not in OPEN and q.get("code") != CODE: return self.out(b"Wrong code", "text/plain", 403)
         if p == "/": return self.out(open(PAGE, "rb").read(), "text/html; charset=utf-8")
         if p == "/font.ttf": return self.out(open(FONT, "rb").read(), "font/ttf")
@@ -46,8 +49,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/settings": return self.out(STATE)
         if p == "/list": return self.out(["%013d.jpg" % i for i in range(7)])
         if p == "/photo": return self.out(photo(int(q["name"][0][:13])), "image/svg+xml")
-        if p == "/api/state": return self.out({"media": {"title": "Midnight City", "artist": "M83", "app": "Spotify", "playing": True}, "volume": {"level": 12, "max": 30, "muted": False}, "look": "auto", "remote": True, "home": True})
-        if p == "/api/apps": return self.out([{"pkg": a[0], "name": a[1], "card": i < 4} for i, a in enumerate(APPS)])
+        if p == "/api/state": return self.out({"media": {"title": "Midnight City", "artist": "M83", "app": "Spotify", "playing": True}, "volume": {"level": 12, "max": 30, "muted": False}, "look": "auto", "remote": True, "home": True, "apps": SEQ[0]})
+        if p == "/api/apps": return self.out(sorted(({"pkg": a[0], "name": a[1], "card": i < 4} for i, a in enumerate(APPS)), key=lambda a: a["name"].lower()))
         if p == "/api/icon": return self.out(svg_icon([a[0] for a in APPS].index(q["pkg"][0])), "image/svg+xml")
         if p == "/api/inputs": return self.out([{"id": 1, "name": "HDMI 1"}, {"id": 2, "name": "HDMI 2"}, {"id": 3, "name": "AV"}])
         self.out(b"Not found", "text/plain", 404)

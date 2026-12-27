@@ -978,7 +978,7 @@ window.addEventListener('error', (e) => {
   });
 
   // ---------- now playing, volume ----------
-  let pollTimer;
+  let pollTimer, appsSeq;
   async function poll() {
     clearTimeout(pollTimer);
     if (tab !== 'remote' || document.hidden || !code) return;
@@ -998,6 +998,9 @@ window.addEventListener('error', (e) => {
       $('#mute-key').classList.toggle('on', !!(s.volume && s.volume.muted));
       remoteOn = !!s.remote;
       padSay();
+      // The TV counts every app installed or removed: when the count moves, load the apps again.
+      if (appsSeq !== undefined && s.apps !== appsSeq) loadApps();
+      appsSeq = s.apps;
     } catch (_) { /* shown by the status dot */ }
     pollTimer = setTimeout(poll, 3000);
   }
@@ -1009,7 +1012,7 @@ window.addEventListener('error', (e) => {
       const list = await call('/api/apps');
       const row = $('#apps');
       row.replaceChildren();
-      for (const a of list.slice(0, 24)) {
+      for (const a of list) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'app-btn';

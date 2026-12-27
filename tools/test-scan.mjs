@@ -71,5 +71,15 @@ check('phoneLook: Automatic follows the phone (light)', await until(`${bg} === '
 await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] }, sessionId);
 check('phoneLook: Automatic follows the phone (dark)', await until(`${bg} === '${DARK}'`, 1500), String(await js(bg)));
 check('phoneLook: theme colour matches', await js("document.querySelector('meta[name=theme-color]')?.content") === '#0b0c0e');
+
+// Installing an app on the TV shows it on the phone by itself, in its alphabetical place.
+const names = "[...document.querySelectorAll('#apps .app-btn span')].map((s) => s.textContent)";
+const before = await js(names);
+const fresh = 'Apple TV ' + Date.now(); // new each run: the mock keeps apps from earlier runs
+await fetch(`${B}/mock/install?name=${encodeURIComponent(fresh)}`);
+check('appsRefresh: a new app appears by itself', await until(`${names}.includes('${fresh}')`, 8000), JSON.stringify(await js(names)));
+const after = await js(names);
+check('appsRefresh: in alphabetical order', JSON.stringify(after) === JSON.stringify([...after].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))), JSON.stringify(after));
+check('appsRefresh: none dropped', after.length === before.length + 1, `${before.length} then ${after.length}`);
 check('noPageErrors', errors === 0);
 console.log(bad ? `${bad} failed` : 'all passed'); proc.kill(); process.exit(bad ? 1 : 0);
