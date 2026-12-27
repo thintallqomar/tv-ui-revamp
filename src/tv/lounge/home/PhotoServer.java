@@ -457,7 +457,9 @@ final class PhotoServer {
         String name = path.substring(5);
         if ("GET".equals(method)) {
             switch (name) {
-                case "state": send(out, 200, "application/json", bytes(Remote.state(app, prefs))); return;
+                case "state": // the phone remote is open: have the input helper ready for its first press
+                    Helper.wanted();
+                    send(out, 200, "application/json", bytes(Remote.state(app, prefs))); return;
                 case "apps": send(out, 200, "application/json", bytes(Remote.apps(app))); return;
                 case "inputs":
                     if (!TvInputs.available() && app instanceof android.app.Application) {
@@ -513,7 +515,8 @@ final class PhotoServer {
     }
 
     private static final String MANIFEST = "{\"name\":\"Lounge\",\"short_name\":\"Lounge\",\"id\":\"/\",\"scope\":\"/\",\"start_url\":\"/\","
-            + "\"display\":\"standalone\",\"background_color\":\"#0B0C0E\",\"theme_color\":\"#0B0C0E\","
+            + "\"display\":\"standalone\",\"background_color\":\"#F3F3F5\",\"theme_color\":\"#F3F3F5\","
+            // the light look's ground: the iPhone paints the strip behind its clock in this colour
             + "\"icons\":[{\"src\":\"/icon.png\",\"sizes\":\"180x180\",\"type\":\"image/png\"}]}";
 
     private byte[] iconPng, fontBytes;

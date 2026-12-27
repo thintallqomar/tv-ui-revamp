@@ -35,6 +35,10 @@ final class Helper {
     private static final int START_MS = 15_000;            // app_process takes about 2 s here
     private static final int WRITE_MS = 1000;
     private static final int ANSWER_MS = 1500;
+    // It costs about 30 MB on this 1 GB TV, so it runs only while the phone remote is in use.
+    private static final long IDLE_MS = 5 * 60_000;
+    private static volatile long lastUse;
+    private static final Object wake = new Object();
 
     private static Thread loop;
     private static volatile AdbClient client;
@@ -68,7 +72,16 @@ final class Helper {
 
     // ------------------------------------------------------------------ talking
 
+    /** The phone remote is in use: start the helper if it isn't running (ready in about 3 s). */
+    static void wanted() {
+        lastUse = android.os.SystemClock.elapsedRealtime();
+        synchronized (wake) { wake.notifyAll(); }
+    }
+
+    private static boolean idle() { return android.os.SystemClock.elapsedRealtime() - lastUse > IDLE_MS; }
+
     private static int send(String command) {
+        wanted();
         if (!ready()) return NOT_SENT; // without waiting for the lock
         synchronized (io) {
             AdbClient.Stream s = stream;
@@ -127,6 +140,11 @@ final class Helper {
     private static void run(Context c) {
         long wait = 2000;
         while (true) {
+            try {
+                synchronized (wake) { while (idle()) wake.wait(); } // nothing to do until the remote is used
+            } catch (InterruptedException e) {
+                return;
+            }
             long next = wait;
             AdbClient a = null;
             try {
@@ -139,8 +157,8 @@ final class Helper {
                     if (launch(c, a)) {
                         a = null; // the stream owns it now
                         wait = 2000;
-                        while (ready()) Thread.sleep(2000);
-                        drop("stream ended");
+                        while (ready() && !idle()) Thread.sleep(2000);
+                        drop(idle() ? "idle, stopped to free memory" : "stream ended");
                         next = 2000;
                     } else {
                         next = wait;

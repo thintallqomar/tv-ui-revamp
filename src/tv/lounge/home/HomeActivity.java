@@ -106,8 +106,9 @@ public class HomeActivity extends Activity {
             "com.android.vending",
     };
 
-    /** Put on Home once, at the end of the row, when first seen installed after the first run. */
+    /** Put on Home once, when first seen installed after the first run. */
     static final String[] ADDED_LATER = {
+            "com.apple.atve.androidtv.appletv",   // Apple TV
             "com.phlox.tvwebbrowser.gecko",       // TV Bro, the web browser
             "com.phlox.tvwebbrowser",             // TV Bro's light build (the TV's own web engine)
     };
@@ -1497,9 +1498,8 @@ public class HomeActivity extends Activity {
 
     private void showCardOptions(App app) {
         options(app.label,
-                new String[]{"Move", "Remove from Home", "App info"},
+                new String[]{"Remove from Home", "App info"}, // the row keeps itself A to Z
                 new Runnable[]{
-                        () -> startMoving(app),
                         () -> { favourites.remove(app.pkg); saveFavourites(); buildCards(null); buildAppsGrid(); },
                         () -> appInfo(app.pkg)});
     }
@@ -1686,6 +1686,7 @@ public class HomeActivity extends Activity {
                 new Runnable[]{
                         () -> {
                             if (onHome) favourites.remove(app.pkg); else favourites.add(app.pkg);
+                            sortFavourites();
                             saveFavourites();
                             buildCards(null);
                             buildAppsGrid();
@@ -2514,16 +2515,23 @@ public class HomeActivity extends Activity {
         String saved = prefs.getString("home_cards", null);
         List<String> wanted = saved == null ? Arrays.asList(DEFAULT_FAVOURITES) : Arrays.asList(TextUtils.split(saved, ","));
         for (String pkg : wanted) if (apps.containsKey(pkg) && !favourites.contains(pkg)) favourites.add(pkg);
-        boolean changed = saved == null;
         // Apps added to Home after the first run, once each (so removing one later sticks).
         for (String pkg : ADDED_LATER) {
             String flag = "added_" + pkg;
             if (prefs.getBoolean(flag, false) || !apps.containsKey(pkg)) continue;
             if (!favourites.contains(pkg)) favourites.add(pkg);
             prefs.edit().putBoolean(flag, true).apply();
-            changed = true;
         }
-        if (changed) saveFavourites();
+        sortFavourites();
+        saveFavourites();
+    }
+
+    /** The Home row, A to Z by the names it shows (as the all-apps grid and the phone remote). */
+    private void sortFavourites() {
+        Collections.sort(favourites, (x, y) -> {
+            App a = apps.get(x), b = apps.get(y);
+            return (a == null ? x : a.label).compareToIgnoreCase(b == null ? y : b.label);
+        });
     }
 
     private void saveFavourites() {
