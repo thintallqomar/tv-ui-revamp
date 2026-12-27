@@ -144,6 +144,11 @@ public class TvActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        // The phone switches the input first, then brings this screen forward. Android pauses and
+        // resumes the screen to hand it the new intent, and onResume shows `showing` again: take
+        // the phone's choice now, or the old input (say AV1) would replace it.
+        int on = prefs.getInt("input_on", -1);
+        if (on >= 0) showing = on;
         if (intent.getBooleanExtra(EXTRA_PICK, false)) showPicker();
     }
 

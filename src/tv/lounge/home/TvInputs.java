@@ -37,7 +37,14 @@ final class TvInputs {
     static boolean available() { return api != null; }
 
     /** Connects once; runs whenReady on the main thread when connected (or never, if the TV has no such service). */
-    static synchronized void connect(Application app, Runnable whenReady) {
+    static void connect(Application app, Runnable whenReady) {
+        // The board's library answers on the thread that asked, through its looper. A server
+        // thread has none, so its answer never came and the phone saw no inputs after a fresh start.
+        if (Looper.myLooper() != Looper.getMainLooper()) { main.post(() -> connect(app, whenReady)); return; }
+        connectOnMain(app, whenReady);
+    }
+
+    private static synchronized void connectOnMain(Application app, Runnable whenReady) {
         TvInputs.app = app;
         if (api == null && manager != null) onConnected(manager); // connected earlier, input part was not ready
         if (api != null) { main.post(whenReady); return; }
@@ -67,6 +74,7 @@ final class TvInputs {
                     });
             mgrClass.getMethod("getTvApi", listener).invoke(mgr, callback);
         } catch (Throwable t) {
+            android.util.Log.w("Lounge", "tv inputs: connect failed: " + t);
             connecting = false; // library missing or refused: inputs stay unavailable
             waiting.clear();
         }
@@ -76,9 +84,11 @@ final class TvInputs {
         manager = mgr;
         try {
             api = mgr.getClass().getMethod("getTVApiSystemInputSource").invoke(mgr);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            android.util.Log.w("Lounge", "tv inputs: no input part: " + t);
             api = null;
         }
+        android.util.Log.i("Lounge", "tv inputs: connected, " + (api != null ? "ready" : "not ready"));
         List<Runnable> run;
         synchronized (TvInputs.class) {
             connecting = false;
