@@ -52,6 +52,11 @@ final class Pointer {
     static boolean tap() {
         KeyService s = KeyService.running;
         if (s == null) return false;
+        int px = x, py = y;
+        if (px >= 0 && Helper.tap(px, py)) { // a real touch, which every app takes
+            main.post(() -> { if (ready()) { place(); pulse(); } });
+            return true;
+        }
         main.post(() -> {
             if (!ready()) return;
             // This firmware cancels accessibility touch gestures, so press the item under the
@@ -72,6 +77,14 @@ final class Pointer {
     static boolean scroll(int dx, int dy) {
         KeyService s = KeyService.running;
         if (s == null) return false;
+        int px = x, py = y;
+        // A mouse wheel at the cursor, which every app takes. Fingers up (dy < 0) shows what is
+        // further down, as a wheel turned towards you does (negative VSCROLL); fingers left
+        // shows what is further right (positive HSCROLL).
+        if (px >= 0 && (dx != 0 || dy != 0) && Helper.wheel(px, py, -notches(dx), notches(dy))) {
+            main.post(() -> { if (ready()) place(); });
+            return true;
+        }
         main.post(() -> {
             if (!ready()) return;
             // A list under the cursor scrolls a page at a time (gestures are cancelled here).
@@ -200,6 +213,13 @@ final class Pointer {
     }
 
     private static int clamp(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }
+
+    /** Phone finger travel (screen pixels) as wheel notches: one per 60 px, at least one, at most 8. */
+    static int notches(int d) {
+        if (d == 0) return 0;
+        int n = Math.max(1, Math.min(8, Math.round(Math.abs(d) / 60f)));
+        return d < 0 ? -n : n;
+    }
 
     /** A white dot with a dark ring, readable on any picture. */
     private static final class Dot extends View {

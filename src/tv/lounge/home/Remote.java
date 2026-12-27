@@ -58,6 +58,7 @@ final class Remote {
             default: return false;
         }
         if (HomeActivity.remoteKey(code)) return true;
+        if (Helper.key(code)) return true; // a real key press, which every app takes
         KeyService s = KeyService.running;
         if (s == null) return false;
         if (code == KeyEvent.KEYCODE_BACK) return s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);

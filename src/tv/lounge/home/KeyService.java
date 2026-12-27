@@ -293,6 +293,7 @@ public class KeyService extends AccessibilityService {
 
     private void startPhotos() {
         PhotoServer.get(this); // the frame can receive photos from start-up, before Home is opened
+        Helper.start(this);    // keys, taps and scrolls for every app (its key is a saved file)
     }
 
     @Override
