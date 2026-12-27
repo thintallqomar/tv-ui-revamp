@@ -28,15 +28,22 @@ final class Helper {
 
     private static final String TAG = "Lounge";
     private static final int CONNECT_MS = 5000;
-    private static final int APPROVAL_MS = 5 * 60_000;   // how long the approval box may stay up
-    private static final long APPROVAL_RETRY_MS = 30 * 60_000; // an unanswered box isn't shown again sooner
-    private static final int START_MS = 15_000;          // app_process takes about 2 s here
+    private static final int APPROVAL_MS = 5 * 60_000;     // how long the approval box may stay up
+    private static final long RETRY_UNKNOWN_MS = 30 * 60_000; // key not allowed: try again (no box) after this
+    private static final long OFFER_GAP_MS = 24 * 3_600_000L; // the box is shown at most once a day ...
+    private static final int MAX_OFFERS = 3;                 // ... and at most three times ever
+    private static final int START_MS = 15_000;            // app_process takes about 2 s here
+    private static final int WRITE_MS = 1000;
     private static final int ANSWER_MS = 1500;
 
     private static Thread loop;
     private static volatile AdbClient client;
     private static volatile AdbClient.Stream stream;
+    private static final Object io = new Object();      // one command at a time on the stream
     private static final StringBuilder pending = new StringBuilder();
+
+    /** What became of a command. */
+    private static final int DONE = 0, REFUSED = 1, NOT_SENT = 2, UNKNOWN = 3;
 
     /** Starts the background connection once. Needs the user unlocked (the key is a saved file). */
     static synchronized void start(Context c) {
@@ -47,27 +54,39 @@ final class Helper {
         loop.start();
     }
 
-    static boolean ready() { return stream != null && !stream.isEnded(); }
+    static boolean ready() { AdbClient.Stream s = stream; return s != null && !s.isEnded(); }
 
-    static boolean key(int code) { return send("key " + code); }
+    // True means the caller must not also try its own way: the command ran, or may have run
+    // (an answer came too late), so a second try could press twice.
+    static boolean key(int code) { return taken(send("key " + code)); }
 
-    static boolean tap(int x, int y) { return send("tap " + x + " " + y); }
+    static boolean tap(int x, int y) { return taken(send("tap " + x + " " + y)); }
 
-    static boolean wheel(int x, int y, float dx, float dy) { return send("wheel " + x + " " + y + " " + dx + " " + dy); }
+    static boolean wheel(int x, int y, float dx, float dy) { return taken(send("wheel " + x + " " + y + " " + dx + " " + dy)); }
+
+    private static boolean taken(int r) { return r == DONE || r == UNKNOWN; }
 
     // ------------------------------------------------------------------ talking
 
-    private static synchronized boolean send(String command) {
-        AdbClient.Stream s = stream;
-        if (s == null || s.isEnded()) return false;
-        try {
-            s.write((command + "\n").getBytes(StandardCharsets.UTF_8));
-            String answer = line(s, ANSWER_MS);
-            if (answer == null) { drop("no answer to " + command.split(" ")[0]); return false; }
-            return answer.equals("ok");
-        } catch (IOException | InterruptedException e) {
-            drop("send failed: " + e.getMessage());
-            return false;
+    private static int send(String command) {
+        if (!ready()) return NOT_SENT; // without waiting for the lock
+        synchronized (io) {
+            AdbClient.Stream s = stream;
+            if (s == null || s.isEnded()) return NOT_SENT;
+            try {
+                s.write((command + "\n").getBytes(StandardCharsets.UTF_8), WRITE_MS);
+            } catch (IOException e) {
+                drop("write failed: " + e.getMessage());
+                return UNKNOWN; // the bytes went out; only the TV's receipt is missing
+            }
+            try {
+                String answer = line(s, ANSWER_MS);
+                if (answer == null) { drop("no answer to " + command.split(" ")[0]); return UNKNOWN; }
+                return answer.equals("ok") ? DONE : REFUSED;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return UNKNOWN;
+            }
         }
     }
 
@@ -92,17 +111,15 @@ final class Helper {
         }
     }
 
-    private static synchronized void drop(String why) {
-        if (stream == null && client == null) return;
-        Log.w(TAG, "helper: stopped, " + why);
+    private static void drop(String why) {
         AdbClient.Stream s = stream;
         AdbClient c = client;
         stream = null;
         client = null;
-        pending.setLength(0);
+        if (s == null && c == null) return;
+        Log.w(TAG, "helper: stopped, " + why);
         if (s != null) s.close();
         if (c != null) c.close();
-        synchronized (Helper.class) { Helper.class.notifyAll(); }
     }
 
     // ------------------------------------------------------------------ connecting
@@ -111,27 +128,27 @@ final class Helper {
         long wait = 2000;
         while (true) {
             long next = wait;
+            AdbClient a = null;
             try {
                 KeyPair key = key(c);
-                AdbClient a = new AdbClient("127.0.0.1", 5555, key, "lounge@tv");
-                AdbClient.Result r = a.connect(CONNECT_MS, APPROVAL_MS);
+                a = new AdbClient("127.0.0.1", 5555, key, "lounge@tv");
+                boolean offer = mayOffer(c);
+                if (offer) noteOffer(c); // saved before the box shows, so a restart can't show it again
+                AdbClient.Result r = a.connect(CONNECT_MS, APPROVAL_MS, offer);
                 if (r == AdbClient.Result.OK) {
                     if (launch(c, a)) {
+                        a = null; // the stream owns it now
                         wait = 2000;
-                        // Wait here until the stream ends, then connect again.
-                        synchronized (Helper.class) {
-                            while (ready()) Helper.class.wait(10_000);
-                        }
+                        while (ready()) Thread.sleep(2000);
                         drop("stream ended");
                         next = 2000;
                     } else {
-                        a.close();
                         next = wait;
                         wait = Math.min(60_000, wait * 2);
                     }
                 } else if (r == AdbClient.Result.NEEDS_APPROVAL) {
-                    Log.i(TAG, "helper: Lounge's key isn't allowed on this TV yet");
-                    next = APPROVAL_RETRY_MS;
+                    Log.i(TAG, "helper: Lounge's key isn't allowed on this TV" + (offer ? " (asked)" : ""));
+                    next = RETRY_UNKNOWN_MS;
                 } else {
                     Log.i(TAG, "helper: no debugging connection, next try in " + wait / 1000 + " s");
                     next = wait;
@@ -143,12 +160,31 @@ final class Helper {
                 Log.w(TAG, "helper: " + e);
                 next = wait;
                 wait = Math.min(60_000, wait * 2);
+            } finally {
+                if (a != null) a.close();
             }
             try { Thread.sleep(next); } catch (InterruptedException e) { return; }
         }
     }
 
-    /** Starts Injector from Lounge's own APK and waits for its "ready". */
+    private static android.content.SharedPreferences prefs(Context c) {
+        return c.getSharedPreferences("home", Context.MODE_PRIVATE);
+    }
+
+    private static boolean mayOffer(Context c) {
+        android.content.SharedPreferences p = prefs(c);
+        long last = p.getLong("helper_offer_at", 0);
+        long now = System.currentTimeMillis();
+        return p.getInt("helper_offers", 0) < MAX_OFFERS && (last == 0 || now - last >= OFFER_GAP_MS || now < last);
+    }
+
+    private static void noteOffer(Context c) {
+        android.content.SharedPreferences p = prefs(c);
+        p.edit().putInt("helper_offers", p.getInt("helper_offers", 0) + 1)
+                .putLong("helper_offer_at", System.currentTimeMillis()).commit();
+    }
+
+    /** Starts Injector from Lounge's own APK and waits for its "ready" (no lock held meanwhile). */
     private static boolean launch(Context c, AdbClient a) throws IOException, InterruptedException {
         String apk = c.getApplicationInfo().sourceDir;
         if (apk == null || !apk.matches("[A-Za-z0-9_./=~+-]+")) { // it goes into a shell line
@@ -157,16 +193,19 @@ final class Helper {
         }
         AdbClient.Stream s = a.open("exec:CLASSPATH=" + apk + " exec app_process /system/bin tv.lounge.home.Injector");
         if (s == null) { Log.w(TAG, "helper: the TV refused to start it"); return false; }
-        synchronized (Helper.class) {
+        String first;
+        synchronized (io) { // nothing else reads yet: stream isn't published
             pending.setLength(0);
-            String first = line(s, START_MS);
-            if (!"ready".equals(first)) {
-                Log.w(TAG, "helper: didn't start (" + first + ")");
-                s.close();
-                return false;
+            first = line(s, START_MS);
+            if ("ready".equals(first)) {
+                client = a;
+                stream = s;
             }
-            client = a;
-            stream = s;
+        }
+        if (!"ready".equals(first)) {
+            Log.w(TAG, "helper: didn't start (" + first + ")");
+            s.close();
+            return false;
         }
         Log.i(TAG, "helper: ready");
         return true;

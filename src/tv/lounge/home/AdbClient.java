@@ -62,8 +62,11 @@ public final class AdbClient {
     /**
      * Connects and signs in with the key. If the TV doesn't know the key yet, it offers it, which
      * shows the TV's "Allow USB debugging?" box, and waits up to approvalMs for the owner.
+     * With offerKey false an unknown key never shows the box: it returns NEEDS_APPROVAL.
+     * Once the key was offered, any failure (Cancel closes the connection) is NEEDS_APPROVAL.
      */
-    public Result connect(int timeoutMs, int approvalMs) {
+    public Result connect(int timeoutMs, int approvalMs, boolean offerKey) {
+        boolean offered = false;
         try {
             socket = new Socket();
             socket.connect(new InetSocketAddress(host, port), timeoutMs);
@@ -72,7 +75,7 @@ public final class AdbClient {
             in = socket.getInputStream();
             out = socket.getOutputStream();
             send(CNXN, VERSION, MAX_DATA, "host::\0".getBytes(StandardCharsets.UTF_8));
-            boolean signed = false, offered = false;
+            boolean signed = false;
             while (true) {
                 Message m;
                 try {
@@ -93,6 +96,9 @@ public final class AdbClient {
                 if (!signed) {
                     send(AUTH, AUTH_SIGNATURE, 0, sign(m.data));
                     signed = true;
+                } else if (!offered && !offerKey) {
+                    close();
+                    return Result.NEEDS_APPROVAL;
                 } else if (!offered) {
                     // The key isn't trusted yet: offer it. The TV asks the owner once.
                     send(AUTH, AUTH_RSAPUBLICKEY, 0, (publicKey((RSAPublicKey) key.getPublic(), name) + "\0").getBytes(StandardCharsets.UTF_8));
@@ -105,11 +111,13 @@ public final class AdbClient {
             }
         } catch (Exception e) {
             close();
-            return Result.FAILED;
+            return offered ? Result.NEEDS_APPROVAL : Result.FAILED;
         }
     }
 
-    public Result connect(int timeoutMs) { return connect(timeoutMs, timeoutMs); }
+    public Result connect(int timeoutMs, int approvalMs) { return connect(timeoutMs, approvalMs, true); }
+
+    public Result connect(int timeoutMs) { return connect(timeoutMs, timeoutMs, true); }
 
     /** Opens a service such as "exec:echo hi". Returns null if the TV refuses it. */
     public Stream open(String service) throws IOException {
@@ -148,7 +156,10 @@ public final class AdbClient {
         Stream(int local) { this.local = local; }
 
         /** Sends bytes, in pieces the TV accepts, waiting for its OKAY after each. */
-        public synchronized void write(byte[] b) throws IOException {
+        public void write(byte[] b) throws IOException { write(b, 10_000); }
+
+        /** As write(b), giving up (IOException) when the TV hasn't taken a piece within ms. */
+        public synchronized void write(byte[] b, int ms) throws IOException {
             for (int off = 0; off < b.length; off += maxData) {
                 if (ended) throw new IOException("stream closed");
                 int n = Math.min(maxData, b.length - off);
@@ -156,7 +167,7 @@ public final class AdbClient {
                 System.arraycopy(b, off, part, 0, n);
                 send(WRTE, local, remote, part);
                 try {
-                    if (!canWrite.tryAcquire(10, TimeUnit.SECONDS)) throw new IOException("no answer");
+                    if (!canWrite.tryAcquire(ms, TimeUnit.MILLISECONDS)) throw new IOException("no answer");
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IOException("interrupted");

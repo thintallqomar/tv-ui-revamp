@@ -32,17 +32,29 @@ final class Pointer {
     private static View cursor;
     private static WindowManager.LayoutParams lp;
     private static AccessibilityService owner;
-    private static int x = -1, y, w, h;
+    // Written by move() on the server's threads (once the screen size is known) and by ready()
+    // on the main thread; read by tap and scroll on the server's threads.
+    private static volatile int x = -1, y, w, h;
 
     private static final Runnable hide = () -> { if (cursor != null) cursor.setVisibility(View.GONE); };
 
     /** Moves the cursor by (dx, dy) screen pixels, showing it first. */
     static boolean move(int dx, int dy) {
         if (KeyService.running == null) return false;
+        synchronized (Pointer.class) {
+            if (w > 0 && x >= 0) { // known: move now, so a tap right after uses the new point
+                x = clamp(x + dx, 0, w - 1);
+                y = clamp(y + dy, 0, h - 1);
+                main.post(() -> { if (ready()) place(); });
+                return true;
+            }
+        }
         main.post(() -> {
             if (!ready()) return;
-            x = clamp(x + dx, 0, w - 1);
-            y = clamp(y + dy, 0, h - 1);
+            synchronized (Pointer.class) {
+                x = clamp(x + dx, 0, w - 1);
+                y = clamp(y + dy, 0, h - 1);
+            }
             place();
         });
         return true;
@@ -52,7 +64,8 @@ final class Pointer {
     static boolean tap() {
         KeyService s = KeyService.running;
         if (s == null) return false;
-        int px = x, py = y;
+        int px, py;
+        synchronized (Pointer.class) { px = x; py = y; }
         if (px >= 0 && Helper.tap(px, py)) { // a real touch, which every app takes
             main.post(() -> { if (ready()) { place(); pulse(); } });
             return true;
@@ -77,7 +90,8 @@ final class Pointer {
     static boolean scroll(int dx, int dy) {
         KeyService s = KeyService.running;
         if (s == null) return false;
-        int px = x, py = y;
+        int px, py;
+        synchronized (Pointer.class) { px = x; py = y; }
         // A mouse wheel at the cursor, which every app takes. Fingers up (dy < 0) shows what is
         // further down, as a wheel turned towards you does (negative VSCROLL); fingers left
         // shows what is further right (positive HSCROLL).
@@ -168,8 +182,10 @@ final class Pointer {
         WindowManager wm = s.getSystemService(WindowManager.class);
         DisplayMetrics dm = new DisplayMetrics();
         wm.getDefaultDisplay().getRealMetrics(dm);
-        w = dm.widthPixels; h = dm.heightPixels;
-        if (x < 0) { x = w / 2; y = h / 2; }
+        synchronized (Pointer.class) {
+            w = dm.widthPixels; h = dm.heightPixels;
+            if (x < 0) { x = w / 2; y = h / 2; }
+        }
         lp = new WindowManager.LayoutParams(SIZE, SIZE,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
