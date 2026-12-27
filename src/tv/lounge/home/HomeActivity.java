@@ -360,6 +360,9 @@ public class HomeActivity extends Activity {
     // Power-on: Android shows the home screen a few seconds before the user is unlocked,
     // and saved data cannot be read until then. Meanwhile we show only the dark backdrop.
     private boolean waiting;
+    /** Fresh power-on that went straight back to an input: Home is black until it is shown. */
+    private boolean resumingInput;
+
     private final BroadcastReceiver unlocked = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { stopWaiting(); }
     };
@@ -371,12 +374,42 @@ public class HomeActivity extends Activity {
 
     private void waitForUnlock() {
         waiting = true;
-        View v = new View(this);
-        v.setBackgroundResource(R.drawable.backdrop);
-        setContentView(v);
+        // Power-on back to an input: black with a quiet "Back to HDMI 1" rather than Home's backdrop.
+        if (TvActivity.mayResume(this)) {
+            setContentView(resumeScreen());
+        } else {
+            View v = new View(this);
+            v.setBackgroundResource(R.drawable.backdrop);
+            setContentView(v);
+        }
         registerReceiver(unlocked, new IntentFilter(Intent.ACTION_USER_UNLOCKED));
         if (isUnlocked(this)) handler.post(this::stopWaiting); // unlocked while we registered
+        else handler.postDelayed(unlockPoll, 200);
     }
+
+    private TextView resumeText;
+
+    /** Black, with the input it is going back to in quiet text in the middle. */
+    private View resumeScreen() {
+        FrameLayout f = new FrameLayout(this);
+        f.setBackgroundColor(0xFF000000);
+        resumeText = new TextView(this);
+        resumeText.setText(TvActivity.resumeLabel(this));
+        resumeText.setTextColor(0x99FFFFFF);
+        resumeText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 22);
+        resumeText.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        f.addView(resumeText, new FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER));
+        return f;
+    }
+
+    /** The unlock broadcast reached us about 3 s after the unlock at power-on; look sooner. */
+    private final Runnable unlockPoll = new Runnable() {
+        @Override public void run() {
+            if (!waiting) return;
+            if (isUnlocked(HomeActivity.this)) stopWaiting();
+            else handler.postDelayed(this, 200);
+        }
+    };
 
     private void stopWaiting() {
         if (!waiting) return;
@@ -443,6 +476,17 @@ public class HomeActivity extends Activity {
         super.onCreate(state);
         if (!isUnlocked(this)) { waitForUnlock(); return; }
         prefs = getSharedPreferences("home", MODE_PRIVATE);
+        final boolean freshStart = android.os.SystemClock.elapsedRealtime() < 180_000;
+        // Power went while an input was showing: go straight back to it. Building Home first
+        // flashed its full screen and kept the input waiting about 3 s, so stay black and
+        // build Home only when it is next shown (onResume).
+        if (freshStart && TvActivity.wasShowingInput(this)) {
+            waiting = true;
+            resumingInput = true;
+            setContentView(resumeScreen());
+            TvActivity.resume(this);
+            return;
+        }
         setLook(daytime());
         city = prefs.getString("loc_city", "");
         photos = PhotoServer.get(this);
@@ -463,8 +507,8 @@ public class HomeActivity extends Activity {
         // If the TV was left on an input (for example after a restart), put Android back on screen.
         // The firmware may also power on straight into the last input (HDMI): on a fresh start
         // always switch back, as if we had chosen that input ourselves.
-        final boolean freshStart = android.os.SystemClock.elapsedRealtime() < 180_000;
         TvInputs.connect(getApplication(), () -> new Thread(() -> {
+            if (TvActivity.homeWanted) return; // the input screen hands the picture back itself
             if (freshStart && prefs.getInt("input_on", -1) < 0) prefs.edit().putInt("input_on", 0).apply();
             TvInputs.backToAndroid(prefs);
         }, "input-check").start());
@@ -473,6 +517,16 @@ public class HomeActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (resumingInput) {
+            // Safety net: Home in front with no input screen over it must not stay black.
+            handler.postDelayed(() -> {
+                if (resumingInput && !TvActivity.onScreen && hasWindowFocus()) {
+                    resumingInput = false;
+                    TvActivity.homeWanted = true;
+                    stopWaiting();
+                }
+            }, 1500);
+        }
         if (waiting) return;
         resumed = true;
         KeyService.ensureEnabled(this);
@@ -520,6 +574,8 @@ public class HomeActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        // The input screen has taken over: the label must not sit over the input's picture.
+        if (resumingInput && resumeText != null) resumeText.setVisibility(View.GONE);
         hideCodeBanner();
         if (waiting) return;
         resumed = false;
@@ -546,6 +602,9 @@ public class HomeActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        // Black after a power-on that went back to an input: every way to Home (the remote's
+        // Home, Back on the input screen) arrives here, so build Home now.
+        if (resumingInput) { resumingInput = false; TvActivity.homeWanted = true; stopWaiting(); return; }
         if (waiting) return;
         if (intent.hasExtra("greeting")) { // testing only, from adb: shown until the next minute
             String said = String.valueOf(intent.getStringExtra("greeting"));

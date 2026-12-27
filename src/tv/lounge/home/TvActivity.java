@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -29,6 +30,65 @@ import java.util.List;
 public class TvActivity extends Activity {
 
     static final String EXTRA_PICK = "pick";
+
+    /**
+     * True when an input was still on screen as the power went (a real exit clears input_on),
+     * so power-on should go back to it like an ordinary TV. False before the user unlocks,
+     * when the saved choice cannot be read yet.
+     */
+    static boolean wasShowingInput(android.content.Context c) {
+        if (homeWanted) return false;
+        android.os.UserManager um = c.getSystemService(android.os.UserManager.class);
+        if (um != null && !um.isUserUnlocked()) return false;
+        SharedPreferences p = c.getSharedPreferences("home", MODE_PRIVATE);
+        int on = p.getInt("input_on", -1);
+        int last = p.getInt("last_input", -1);
+        int resume = p.getInt("resume_input", -1);
+        return last >= 0 && (on == last || resume == last);
+    }
+
+    /**
+     * Copy of "an input to return to" in device storage, readable at power-on before the
+     * user is unlocked, so Home can stay black instead of showing its backdrop. -1: none.
+     */
+    static void markResume(android.content.Context c, int id) {
+        c.createDeviceProtectedStorageContext().getSharedPreferences("boot", MODE_PRIVATE)
+                .edit().putInt("resume", id).commit();
+    }
+
+    static void markResumeName(android.content.Context c, String name) {
+        c.createDeviceProtectedStorageContext().getSharedPreferences("boot", MODE_PRIVATE)
+                .edit().putString("resume_name", name).apply();
+    }
+
+    /** "Back to HDMI 1", shown on black at power-on while the TV unlocks. */
+    static String resumeLabel(android.content.Context c) {
+        String n = c.createDeviceProtectedStorageContext().getSharedPreferences("boot", MODE_PRIVATE)
+                .getString("resume_name", null);
+        return n == null ? "Back to your input" : "Back to " + n;
+    }
+
+    static boolean mayResume(android.content.Context c) {
+        return c.createDeviceProtectedStorageContext().getSharedPreferences("boot", MODE_PRIVATE)
+                .getInt("resume", -1) >= 0;
+    }
+
+    /** The TV maker's USB media browser, offered in the input list as "Media and USB". */
+    static final android.content.ComponentName MEDIA = new android.content.ComponentName(
+            "com.cvte.tv.media", "com.cvte.tv.media.BrowserActivity");
+
+    /**
+     * Set once Home has been asked for after a power-on resume. The resume check would
+     * otherwise still pass (input_on is cleared later, off the main thread) and send the
+     * rebuilt Home straight back to the input.
+     */
+    static volatile boolean homeWanted;
+
+    /** Opens this screen on the last input (no list). */
+    static void resume(android.content.Context c) {
+        c.startActivity(new Intent(c, TvActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+    }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<TvInputs.Input> inputs = new ArrayList<>();
@@ -55,6 +115,8 @@ public class TvActivity extends Activity {
         FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(dp(340), -2, Gravity.START | Gravity.CENTER_VERTICAL);
         plp.leftMargin = dp(56);
         root.addView(picker, plp);
+        // Going straight back to an input: keep the list hidden; showPicker() reveals it if needed.
+        if (!getIntent().getBooleanExtra(EXTRA_PICK, false)) picker.setVisibility(View.GONE);
 
         badge = new TextView(this);
         badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
@@ -85,10 +147,41 @@ public class TvActivity extends Activity {
         if (intent.getBooleanExtra(EXTRA_PICK, false)) showPicker();
     }
 
+    /** True while this screen is in front (Home checks it before leaving its black wait). */
+    static volatile boolean onScreen;
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        onScreen = false;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        onScreen = true;
+        // Back from standby with an input still chosen: the panel may have dropped to
+        // the Android picture while it slept, so switch the input on again, like an HDMI
+        // set waking to the same source. First launch has showing == -1, so this is skipped.
+        if (showing >= 0) {
+            final int id = showing;
+            new Thread(() -> TvInputs.show(prefs, id), "input-resume").start();
+        }
+    }
+
     @Override
     protected void onStop() {
         super.onStop();
-        // Leaving the TV picture: hand the screen back to Android so input sound stops.
+        // Standby only turns the screen off; keep the input selected so waking returns to
+        // it. Only a real exit (Back, Home or another app, all with the screen on) hands
+        // the picture back to Android so its input sound stops.
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (pm != null && !pm.isInteractive()) return;
+        if (KeyService.shuttingDown) return; // keep the input chosen for the next power-on
+        // Holding Power shuts down with the screen still on, so this looks like a real exit.
+        // Note what was left; KeyService turns it back into "resume" if a shutdown follows.
+        prefs.edit().putInt("left_input", showing).putLong("left_at", android.os.SystemClock.elapsedRealtime())
+                .remove("resume_input").apply();
         showing = -1;
         new Thread(() -> TvInputs.backToAndroid(prefs), "input-back").start();
         if (!isFinishing()) finish();
@@ -114,6 +207,18 @@ public class TvActivity extends Activity {
         goHome();
     }
 
+    /** The USB browser, chosen by the person, so KeyService lets its screens through. */
+    private void openMedia() {
+        KeyService.mediaChosen = true;
+        KeyService.mediaChosenAt = android.os.SystemClock.uptimeMillis();
+        try {
+            startActivity(new Intent().setComponent(MEDIA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException e) {
+            KeyService.mediaChosen = false;
+            showMessage("Could not open Media and USB.");
+        }
+    }
+
     /** Leave the input and always land on Home, never on whatever app was open before. */
     private void goHome() {
         KeyService.open(this, false);
@@ -122,16 +227,31 @@ public class TvActivity extends Activity {
 
     private void loadInputs() {
         new Thread(() -> {
-            List<TvInputs.Input> all = TvInputs.list();
+            boolean pick = getIntent().getBooleanExtra(EXTRA_PICK, false);
+            int last = prefs.getInt("last_input", -1);
             TvInputs.androidSource(prefs); // remember Android's own source while it is on screen
+            // Going back to the last input: switch first, list afterwards (saves a second or so).
+            boolean early = !pick && last >= 0 && TvInputs.show(prefs, last);
+            List<TvInputs.Input> all = TvInputs.list();
             handler.post(() -> {
                 inputs.clear();
                 for (TvInputs.Input i : all) if (!TvInputs.isAndroid(i)) inputs.add(i);
                 showing = prefs.getInt("input_on", -1);
-                boolean pick = getIntent().getBooleanExtra(EXTRA_PICK, false);
-                int last = prefs.getInt("last_input", -1);
-                if (!pick && last >= 0 && hasInput(last)) select(last);
-                else showPicker();
+                if (early && hasInput(last)) {
+                    picker.setVisibility(View.GONE);
+                    showing = last;
+                    for (TvInputs.Input i : inputs) if (i.id == last) {
+                        showMessage(friendly(i));
+                        markResumeName(this, friendly(i));
+                    }
+                } else if (!pick && last >= 0 && hasInput(last)) select(last);
+                else {
+                    if (!pick) { // could not go back to the last input: do not try again next power-on
+                        prefs.edit().remove("resume_input").apply();
+                        new Thread(() -> markResume(getApplicationContext(), -1), "resume-clear").start();
+                    }
+                    showPicker();
+                }
             });
         }, "input-list").start();
     }
@@ -157,6 +277,10 @@ public class TvActivity extends Activity {
         for (TvInputs.Input in : inputs) {
             View b = button(friendly(in), () -> select(in.id), in.id == showing);
             if (first == null || in.id == showing) first = b;
+        }
+        if (getPackageManager().resolveActivity(new Intent().setComponent(MEDIA), 0) != null) {
+            View m = button("Media and USB", this::openMedia, false);
+            if (first == null) first = m;
         }
         button("Back to Home", this::goHome, false);
         picker.setVisibility(View.VISIBLE);
@@ -195,6 +319,7 @@ public class TvActivity extends Activity {
                 if (ok) {
                     showing = id;
                     showMessage(label);
+                    markResumeName(this, label);
                 } else {
                     showMessage("Could not switch to " + label + ".");
                     showPicker();
@@ -211,7 +336,7 @@ public class TvActivity extends Activity {
     }
 
     /** "HDMI1" becomes "HDMI 1". */
-    private static String friendly(TvInputs.Input in) {
+    static String friendly(TvInputs.Input in) {
         String n = in.name.trim();
         return n.replaceAll("(?i)^(hdmi|av|ypbpr|vga|pc|tv|atv|dtv)\\s*(\\d)", "$1 $2").toUpperCase(java.util.Locale.ROOT)
                 .replace("ATV", "TV aerial").replace("DTV", "Digital TV");

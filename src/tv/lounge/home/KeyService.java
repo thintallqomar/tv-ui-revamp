@@ -93,13 +93,26 @@ public class KeyService extends AccessibilityService {
         // Backup: a stock launcher screen came up (switching the TV on, or a path we did not
         // catch). Any of its screens counts, not only its home page.
         String name = cls.toString();
+        if (MEDIA_PKG.contentEquals(pkg)) {
+            // The TV's USB browser pops up by itself whenever a drive is found (power-on too).
+            // Only let it through when the person chose "Media and USB".
+            if (!mediaChosen) { // check at once, then again in case it was not in front yet
+                handler.post(this::dismissMedia);
+                handler.postDelayed(this::dismissMedia, 120);
+                handler.postDelayed(this::dismissMedia, 300);
+            }
+            return;
+        }
+        // Back in Lounge. Ignore Lounge's own windows for a moment after choosing the browser:
+        // the input screen closing can report after the browser has opened.
+        if (getPackageName().contentEquals(pkg) && SystemClock.uptimeMillis() - mediaChosenAt > 2000) mediaChosen = false;
         if (STOCK_LAUNCHER.contentEquals(pkg) && name.startsWith(STOCK_LAUNCHER) && !allowStock) {
             open(this, false);
         } else if (bootTv && STOCK_TV.contentEquals(pkg)) {
             // Power-on straight into the last input: show Home instead (once; after
             // that the TV's own input screen opens normally when chosen).
             bootTv = false;
-            open(this, false);
+            openAfterPowerOn();
         } else if (STOCK_TV.contentEquals(pkg) && SystemClock.uptimeMillis() - homeAt < LEAK_MS) {
             // The Home press leaked to the firmware: when the TV is short of memory (music
             // playing) this app can answer the key too late, Android then hands it on and the
@@ -109,6 +122,28 @@ public class KeyService extends AccessibilityService {
             undoInput();
             open(this, false);
         }
+    }
+
+    static final String MEDIA_PKG = "com.cvte.tv.media";
+    /** True from choosing "Media and USB" until a Lounge screen shows again. */
+    static volatile boolean mediaChosen;
+    static volatile long mediaChosenAt;
+
+    /** Closes the USB browser's popup with Back, only if it is still the window in front. */
+    private long mediaBackAt;
+
+    private void dismissMedia() {
+        if (mediaChosen) return;
+        // One Back at a time: a second one while the popup closes could reach the input screen.
+        if (SystemClock.uptimeMillis() - mediaBackAt < 500) return;
+        try {
+            android.view.accessibility.AccessibilityNodeInfo root = getRootInActiveWindow();
+            CharSequence front = root == null ? null : root.getPackageName();
+            if (front != null && MEDIA_PKG.contentEquals(front)) {
+                mediaBackAt = SystemClock.uptimeMillis();
+                performGlobalAction(GLOBAL_ACTION_BACK);
+            }
+        } catch (RuntimeException ignored) { }
     }
 
     /** How long after our Home press the firmware's input screen counts as a leaked press. */
@@ -125,6 +160,12 @@ public class KeyService extends AccessibilityService {
         prefs.edit().putInt("input_on", 0).apply();
         TvInputs.connect(getApplication(), () -> new Thread(() -> TvInputs.backToAndroid(prefs),
                 "input-undo").start());
+    }
+
+    /** Replaces the firmware's power-on input view: our input screen if one was on, else Home. */
+    private void openAfterPowerOn() {
+        if (TvActivity.wasShowingInput(this)) TvActivity.resume(this);
+        else open(this, false);
     }
 
     /** The firmware's full-screen input view, which it may open at power-on. */
@@ -151,7 +192,7 @@ public class KeyService extends AccessibilityService {
                 if (root != null) {
                     CharSequence pkg = root.getPackageName();
                     if (pkg != null && STOCK_LAUNCHER.contentEquals(pkg) && !allowStock) open(KeyService.this, false);
-                    else if (pkg != null && bootTv && STOCK_TV.contentEquals(pkg)) { bootTv = false; open(KeyService.this, false); }
+                    else if (pkg != null && bootTv && STOCK_TV.contentEquals(pkg)) { bootTv = false; openAfterPowerOn(); }
                     else if (pkg != null && "tv.lounge.home".contentEquals(pkg)) bootTv = false;
                 }
             } catch (RuntimeException ignored) { }
@@ -161,6 +202,30 @@ public class KeyService extends AccessibilityService {
 
     private final android.content.BroadcastReceiver screenOn = new android.content.BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { startWatch(20_000); }
+    };
+
+    /** Set once Android announces a shutdown; the screens that stop after it are not exits. */
+    static volatile boolean shuttingDown;
+
+    /** How soon before a shutdown leaving an input still counts as "was watching it". */
+    static final long SHUTDOWN_LEFT_MS = 20_000;
+
+    private final android.content.BroadcastReceiver shutdown = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            shuttingDown = true; // the input screen stops after this; it must not count as an exit
+            try {
+                android.content.SharedPreferences p = getSharedPreferences("home", MODE_PRIVATE);
+                int on = p.getInt("input_on", -1);
+                int left = p.getInt("left_input", -1);
+                long ago = SystemClock.elapsedRealtime() - p.getLong("left_at", -SHUTDOWN_LEFT_MS * 10);
+                int resume = on >= 0 && on == p.getInt("last_input", -1) ? on
+                        : left >= 0 && ago < SHUTDOWN_LEFT_MS ? left : -1;
+                if (resume >= 0) {
+                    p.edit().putInt("resume_input", resume).commit();
+                    TvActivity.markResume(KeyService.this, resume);
+                }
+            } catch (RuntimeException ignored) { } // locked user: nothing saved to resume
+        }
     };
 
     private void startWatch(long forMs) {
@@ -194,11 +259,29 @@ public class KeyService extends AccessibilityService {
             registerReceiver(unlocked, new android.content.IntentFilter(Intent.ACTION_USER_UNLOCKED));
         }
         registerReceiver(screenOn, new android.content.IntentFilter(Intent.ACTION_SCREEN_ON));
+        registerReceiver(shutdown, new android.content.IntentFilter(Intent.ACTION_SHUTDOWN));
         bootTv = SystemClock.elapsedRealtime() < 120_000; // only a fresh power-on
         // Fresh power-on: this runs just before the screen lights up, so open Home now
         // rather than waiting to see the stock screen appear.
         if (bootTv) open(this, false);
         startWatch(45_000);
+        holdWifi();
+    }
+
+    private android.net.wifi.WifiManager.WifiLock wifiLock;
+
+    /**
+     * Wi-Fi and Bluetooth share one 2.4 GHz radio here. With Wi-Fi power save on, the radio
+     * dozes between beacons and, while a Bluetooth speaker plays, misses its Wi-Fi turns until
+     * the router drops it. A high-performance lock makes Android switch power save off.
+     */
+    private void holdWifi() {
+        if (wifiLock != null) return;
+        android.net.wifi.WifiManager wm = getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
+        if (wm == null) return;
+        wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "lounge:no-power-save");
+        wifiLock.setReferenceCounted(false);
+        wifiLock.acquire();
     }
 
     private final android.content.BroadcastReceiver unlocked = new android.content.BroadcastReceiver() {
@@ -218,7 +301,9 @@ public class KeyService extends AccessibilityService {
         handler.post(Pointer::drop);
         handler.removeCallbacks(watch);
         try { unregisterReceiver(screenOn); } catch (IllegalArgumentException ignored) { }
+        try { unregisterReceiver(shutdown); } catch (IllegalArgumentException ignored) { }
         try { unregisterReceiver(unlocked); } catch (IllegalArgumentException ignored) { }
+        if (wifiLock != null) { wifiLock.release(); wifiLock = null; }
         super.onDestroy();
     }
 

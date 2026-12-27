@@ -6,6 +6,9 @@
     <!-- The Wi-Fi icon in the top bar: signal strength, and the network's name where Android allows it. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- A high-performance Wi-Fi lock keeps Wi-Fi power save off, so a Bluetooth speaker on
+         the same 2.4 GHz radio does not knock Wi-Fi off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- The picture frame receives photos from phones on the home Wi-Fi. -->
     <uses-permission android:name="android.permission.INTERNET" />

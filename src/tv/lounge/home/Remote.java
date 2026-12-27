@@ -285,14 +285,37 @@ final class Remote {
     // ------------------------------------------------------------------ inputs and power
 
     /** The TV's inputs (HDMI and so on) as JSON. */
-    static String inputs() {
+    /** The phone's "Media and USB" entry; real input ids are never negative. */
+    static final int MEDIA_ID = -2;
+
+    /** The same list, names and order as the TV's own input list. */
+    static String inputs(Context c) {
         StringBuilder j = new StringBuilder("[");
-        for (TvInputs.Input in : TvInputs.list()) {
+        List<TvInputs.Input> all = TvInputs.list();
+        for (TvInputs.Input in : all) {
             if (TvInputs.isAndroid(in)) continue;
             j.append(j.length() > 1 ? "," : "").append("{\"id\":").append(in.id)
-                    .append(",\"name\":").append(str(in.name)).append('}');
+                    .append(",\"name\":").append(str(TvActivity.friendly(in))).append('}');
+        }
+        if (c.getPackageManager().resolveActivity(new Intent().setComponent(TvActivity.MEDIA), 0) != null) {
+            j.append(j.length() > 1 ? "," : "").append("{\"id\":").append(MEDIA_ID)
+                    .append(",\"name\":").append(str("Media and USB")).append('}');
         }
         return j.append(']').toString();
+    }
+
+    /** Opens the TV's USB browser, as chosen on the phone, so the popup block lets it through. */
+    static boolean openMedia(Context c, SharedPreferences prefs) {
+        TvInputs.backToAndroid(prefs); // the browser is an Android app: take the picture off any input
+        KeyService.mediaChosen = true;
+        KeyService.mediaChosenAt = android.os.SystemClock.uptimeMillis();
+        try {
+            c.startActivity(new Intent().setComponent(TvActivity.MEDIA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (RuntimeException e) {
+            KeyService.mediaChosen = false;
+            return false;
+        }
     }
 
     static boolean input(Context c, SharedPreferences prefs, int id) {

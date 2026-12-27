@@ -370,7 +370,7 @@ final class PhotoServer {
                         TvInputs.connect((android.app.Application) app, ready::countDown);
                         try { ready.await(3, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
                     }
-                    send(out, 200, "application/json", bytes(Remote.inputs()));
+                    send(out, 200, "application/json", bytes(Remote.inputs(app)));
                     return;
                 case "icon": {
                     byte[] png = Remote.icon(app, query(target, "pkg"));
@@ -395,7 +395,7 @@ final class PhotoServer {
             case "input": {
                 int id;
                 try { id = Integer.parseInt(String.valueOf(query(target, "id"))); } catch (NumberFormatException e) { id = -1; }
-                ok = id >= 0 && Remote.input(app, prefs, id);
+                ok = id == Remote.MEDIA_ID ? Remote.openMedia(app, prefs) : id >= 0 && Remote.input(app, prefs, id);
                 break;
             }
             case "type": {

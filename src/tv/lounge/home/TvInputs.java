@@ -29,20 +29,31 @@ final class TvInputs {
     private static final List<Runnable> waiting = new ArrayList<>();
     private static final Handler main = new Handler(Looper.getMainLooper());
 
+    private static volatile Application app;
+    private static volatile Object manager;   // the connected TvApi manager, once it has answered
+    private static Object callback;           // strong reference to the connect listener
+    private static long connectingAt;
+
     static boolean available() { return api != null; }
 
     /** Connects once; runs whenReady on the main thread when connected (or never, if the TV has no such service). */
     static synchronized void connect(Application app, Runnable whenReady) {
+        TvInputs.app = app;
+        if (api == null && manager != null) onConnected(manager); // connected earlier, input part was not ready
         if (api != null) { main.post(whenReady); return; }
         waiting.add(whenReady);
-        if (connecting) return;
+        // A connection that never answered (its callback lost) must not block every later request.
+        if (connecting && android.os.SystemClock.uptimeMillis() - connectingAt < 5000) return;
         connecting = true;
+        connectingAt = android.os.SystemClock.uptimeMillis();
         try {
             Class<?> mgrClass = Class.forName("com.cvte.tv.api.TvApiSDKManager");
             Object mgr = mgrClass.getMethod("init", Application.class).invoke(null, app);
             if (mgr == null) mgr = mgrClass.getMethod("getInstance").invoke(null);
             Class<?> listener = Class.forName("com.cvte.tv.api.TvServiceConnectListener");
-            Object callback = Proxy.newProxyInstance(listener.getClassLoader(), new Class<?>[]{listener},
+            // Kept in a field: the TV's library may hold only a weak reference, and a collected
+            // listener never reports the connection.
+            callback = Proxy.newProxyInstance(listener.getClassLoader(), new Class<?>[]{listener},
                     (proxy, method, args) -> {
                         switch (method.getName()) {
                             case "OnConnected":
@@ -61,9 +72,10 @@ final class TvInputs {
         }
     }
 
-    private static void onConnected(Object manager) {
+    private static void onConnected(Object mgr) {
+        manager = mgr;
         try {
-            api = manager.getClass().getMethod("getTVApiSystemInputSource").invoke(manager);
+            api = mgr.getClass().getMethod("getTVApiSystemInputSource").invoke(mgr);
         } catch (Throwable ignored) {
             api = null;
         }
@@ -140,7 +152,10 @@ final class TvInputs {
      */
     static boolean show(android.content.SharedPreferences prefs, int id) {
         boolean ok = select(id);
-        if (ok) prefs.edit().putInt("input_on", id).putInt("last_input", id).apply();
+        if (ok) {
+            prefs.edit().putInt("input_on", id).putInt("last_input", id).remove("resume_input").apply();
+            if (app != null) TvActivity.markResume(app, id);
+        }
         return ok;
     }
 
@@ -148,7 +163,10 @@ final class TvInputs {
     static void backToAndroid(android.content.SharedPreferences prefs) {
         if (prefs.getInt("input_on", -1) < 0) return;
         // 13 is "MEDIA", the Android source on this board, used until the real one has been seen.
-        if (select(prefs.getInt("android_source", 13))) prefs.edit().remove("input_on").apply();
+        if (select(prefs.getInt("android_source", 13))) {
+            prefs.edit().remove("input_on").apply();
+            if (app != null) TvActivity.markResume(app, -1);
+        }
     }
 
     /** Switches input. Call off the main thread. */
