@@ -570,7 +570,9 @@ window.addEventListener('error', (e) => {
   if (window.isSecureContext && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
   // ---------- talking to the TV ----------
-  const url = (path, q = {}) => path + '?' + new URLSearchParams({ code, ...q });
+  // Where the TV is: '' is this page's own address. Changes if the TV is found at a new address.
+  let base = localStorage.getItem('loungeBase') || '';
+  const url = (path, q = {}) => base + path + '?' + new URLSearchParams({ code, ...q });
   let lostShown = false;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   // The TV's Wi-Fi can drop for a few seconds. `retries` rides out such a drop: it waits and
@@ -603,7 +605,79 @@ window.addEventListener('error', (e) => {
   async function reconnectCheck() {
     reconnectTimer = null;
     try { await fetch(url('/list', { album: 'home' }), { cache: 'no-store' }); online(true); }
-    catch (_) { reconnectTimer = setTimeout(reconnectCheck, 2500); }
+    catch (_) { maybeScan(); reconnectTimer = setTimeout(reconnectCheck, 2500); }
+  }
+
+  // ---------- finding the TV at a new address ----------
+  // The TV's address can change (the router hands out another). The remote remembers which TV it
+  // belongs to (its home certificate's fingerprint) and, after 10 s without an answer, checks the
+  // other addresses nearby. It only switches to a TV with that fingerprint that takes this code.
+  const LoungeScan = window.LoungeScan = {
+    candidates(host) {
+      const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host || '');
+      if (!m) return [];
+      const d = Number(m[4]), pre = m[1] + '.' + m[2] + '.' + m[3] + '.';
+      const out = [];
+      for (let n = 1; n <= 254; n++) if (n !== d) out.push(n);
+      out.sort((a, b) => Math.abs(a - d) - Math.abs(b - d) || a - b);
+      return out.map((n) => pre + n);
+    },
+    accept(hello, knownFp) {
+      return !!hello && hello.lounge === 1 && typeof knownFp === 'string' && hello.fp === knownFp;
+    },
+  };
+  let offlineSince = 0, scanning = false, lastScan = 0;
+
+  function learnFp() {
+    if (localStorage.getItem('loungeFp')) return;
+    fetch(base + '/api/hello', { cache: 'no-store' }).then((r) => r.json())
+      .then((j) => { if (j && j.lounge === 1 && typeof j.fp === 'string') localStorage.setItem('loungeFp', j.fp); })
+      .catch(() => {});
+  }
+
+  function maybeScan() {
+    const now = Date.now();
+    if (scanning || !window.isSecureContext || !localStorage.getItem('loungeFp')) return;
+    if (!offlineSince || now - offlineSince < 10000 || (lastScan && now - lastScan < 60000)) return;
+    scan();
+  }
+
+  async function probe(ip, path, ms) {
+    const c = new AbortController();
+    const t = setTimeout(() => c.abort(), ms);
+    try { return await fetch('https://' + ip + ':8766' + path, { cache: 'no-store', signal: c.signal }); }
+    finally { clearTimeout(t); }
+  }
+
+  async function scan() {
+    scanning = true;
+    $('#offline-sub').textContent = 'Looking for your TV…';
+    const fp = localStorage.getItem('loungeFp');
+    const ips = LoungeScan.candidates(new URL(base || location.origin).hostname);
+    let found = null;
+    try {
+      for (let i = 0; i < ips.length && !found && lostShown; i += 16) {
+        const batch = ips.slice(i, i + 16).map(async (ip) => {
+          const j = await (await probe(ip, '/api/hello', 1500)).json();
+          if (!LoungeScan.accept(j, fp)) throw new Error('not this TV');
+          const r = await probe(ip, '/api/state?' + new URLSearchParams({ code }), 3000);
+          if (r.status !== 200) throw new Error('code refused');
+          return ip;
+        });
+        found = await Promise.any(batch).catch(() => null);
+      }
+    } finally {
+      scanning = false;
+      lastScan = Date.now();
+      $('#offline-sub').textContent = 'Reconnecting by itself…';
+    }
+    if (found) {
+      const at = 'https://' + found + ':8766';
+      base = at === location.origin ? '' : at;
+      if (base) localStorage.setItem('loungeBase', base); else localStorage.removeItem('loungeBase');
+      online(true);
+      toast('Found your TV at a new address');
+    }
   }
 
   // While the TV doesn't answer, the banner says so and the controls are dimmed. It goes by itself.
@@ -613,7 +687,8 @@ window.addEventListener('error', (e) => {
     document.body.classList.toggle('offline', !ok);
     $('#offline').hidden = ok;
     lostShown = !ok;
-    if (ok) { if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; } }
+    if (!ok && !offlineSince) offlineSince = Date.now();
+    if (ok) { offlineSince = 0; learnFp(); if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; } }
     else if (!reconnectTimer) reconnectTimer = setTimeout(reconnectCheck, 2500);
   }
 
