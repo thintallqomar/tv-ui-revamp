@@ -37,6 +37,9 @@ final class RemotePairing {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<BluetoothDevice> found = new ArrayList<>();
     private final List<String> rows = new ArrayList<>();
+    private final java.util.Map<String, String> adNames = new java.util.HashMap<>(); // names from LE adverts
+    private final java.util.Set<String> hid = new java.util.HashSet<>(); // advertised as an input device
+    private static final android.os.ParcelUuid HID = android.os.ParcelUuid.fromString("00001812-0000-1000-8000-00805f9b34fb");
     private ArrayAdapter<String> list;
     private AlertDialog dialog;
     private BluetoothAdapter bt;
@@ -118,7 +121,19 @@ final class RemotePairing {
     }
 
     private final ScanCallback scan = new ScanCallback() {
-        @Override public void onScanResult(int type, ScanResult r) { add(r.getDevice()); }
+        @Override public void onScanResult(int type, ScanResult r) {
+            android.bluetooth.le.ScanRecord rec = r.getScanRecord();
+            String a = r.getDevice().getAddress();
+            if (rec != null) {
+                String n = rec.getDeviceName();
+                List<android.os.ParcelUuid> u = rec.getServiceUuids();
+                main.post(() -> {
+                    if (n != null && !n.isEmpty()) adNames.put(a, n);
+                    if (u != null && u.contains(HID)) hid.add(a);
+                });
+            }
+            add(r.getDevice());
+        }
     };
 
     private final BroadcastReceiver events = new BroadcastReceiver() {
@@ -151,12 +166,19 @@ final class RemotePairing {
             String n;
             try { n = d.getName(); } catch (SecurityException e) { return; }
             int i = found.indexOf(d);
+            boolean remote = isRemote(d);
             if (i >= 0) {
-                if (n != null && rows.get(i).startsWith("Unnamed")) { rows.set(i, label(d)); list.notifyDataSetChanged(); }
+                String l = label(d);
+                if (!l.equals(rows.get(i))) {
+                    found.remove(i);
+                    rows.remove(i);
+                    int at = remote ? 0 : found.size();
+                    found.add(at, d);
+                    rows.add(at, l);
+                    list.notifyDataSetChanged();
+                }
                 return;
             }
-            boolean remote = likelyRemote(d);
-            if (n == null && !remote) return; // nameless phones and beacons: not worth a row
             int at = remote ? 0 : found.size();
             found.add(at, d);
             rows.add(at, label(d));
@@ -182,32 +204,37 @@ final class RemotePairing {
         }
     }
 
+    private boolean isRemote(BluetoothDevice d) { return hid.contains(d.getAddress()) || likelyRemote(d, adNames.get(d.getAddress())); }
+
     /** Remotes, keyboards and other input devices; LE remotes often report no class at all. */
-    private static boolean likelyRemote(BluetoothDevice d) {
+    private static boolean likelyRemote(BluetoothDevice d, String adName) {
         try {
             BluetoothClass c = d.getBluetoothClass();
             if (c != null && c.getMajorDeviceClass() == BluetoothClass.Device.Major.PERIPHERAL) return true;
             String n = d.getName();
+            if (n == null) n = adName;
             return n != null && n.toLowerCase(java.util.Locale.ROOT).matches(".*(remote|\\brc\\b|hisense|erf|keyboard|ble).*");
         } catch (SecurityException e) {
             return false;
         }
     }
 
-    private static String name(BluetoothDevice d) {
+    private String name(BluetoothDevice d) {
         try {
             String n = d.getName();
+            if (n == null) n = adNames.get(d.getAddress());
             return n == null || n.isEmpty() ? "the remote" : n;
         } catch (SecurityException e) {
             return "the remote";
         }
     }
 
-    private static String label(BluetoothDevice d) {
+    private String label(BluetoothDevice d) {
         String n;
         try { n = d.getName(); } catch (SecurityException e) { n = null; }
+        if (n == null) n = adNames.get(d.getAddress());
         String a = d.getAddress();
         String end = a.substring(Math.max(0, a.length() - 5));
-        return (n == null || n.isEmpty() ? "Unnamed device" : n) + "   " + end + (likelyRemote(d) ? "   remote" : "");
+        return (n == null || n.isEmpty() ? "Unnamed device" : n) + "   " + end + (isRemote(d) ? "   remote" : "");
     }
 }
