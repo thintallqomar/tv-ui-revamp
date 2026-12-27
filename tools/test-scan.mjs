@@ -53,5 +53,23 @@ const upType = await js(`(async () => {
 // 'null' = no content type at all. Otherwise only the three CORS-safelisted types avoid a preflight.
 const simple = upType === 'null' || ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data'].includes(String(upType).split(';')[0]);
 check('uploadNoPreflight: upload is a simple request', simple, String(upType));
+
+// The phone's own look: Light and Dark stick on this phone across reloads; Automatic follows the phone.
+const bg = "getComputedStyle(document.body).backgroundColor";
+const LIGHT = 'rgb(243, 243, 245)', DARK = 'rgb(11, 12, 14)';
+await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] }, sessionId);
+await js("document.querySelector('#phone-look [data-phone-look=light]')?.click()");
+check('phoneLook: Light turns the page light', await until(`${bg} === '${LIGHT}'`, 1500), String(await js(bg)));
+await send('Page.reload', {}, sessionId); await sleep(1500);
+check('phoneLook: Light is kept after a reload', await js(bg) === LIGHT, String(await js(bg)));
+check('phoneLook: Light button shows as chosen', await js("document.querySelector('#phone-look [data-phone-look=light]')?.getAttribute('aria-pressed')") === 'true');
+await js("document.querySelector('#phone-look [data-phone-look=dark]')?.click()");
+await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, sessionId);
+check('phoneLook: Dark wins over a light phone', await until(`${bg} === '${DARK}'`, 1500), String(await js(bg)));
+await js("document.querySelector('#phone-look [data-phone-look=auto]')?.click()");
+check('phoneLook: Automatic follows the phone (light)', await until(`${bg} === '${LIGHT}'`, 1500), String(await js(bg)));
+await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] }, sessionId);
+check('phoneLook: Automatic follows the phone (dark)', await until(`${bg} === '${DARK}'`, 1500), String(await js(bg)));
+check('phoneLook: theme colour matches', await js("document.querySelector('meta[name=theme-color]')?.content") === '#0b0c0e');
 check('noPageErrors', errors === 0);
 console.log(bad ? `${bad} failed` : 'all passed'); proc.kill(); process.exit(bad ? 1 : 0);

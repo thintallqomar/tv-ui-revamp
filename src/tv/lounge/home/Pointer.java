@@ -76,10 +76,16 @@ final class Pointer {
             if (!ready()) return;
             // A list under the cursor scrolls a page at a time (gestures are cancelled here).
             android.view.accessibility.AccessibilityNodeInfo list = at(s, x, y, n -> n.isScrollable());
+            android.view.accessibility.AccessibilityNodeInfo root = s.getRootInActiveWindow();
+            String app = root == null || root.getPackageName() == null ? "?" : root.getPackageName().toString();
             if (list != null) {
                 boolean fwd = Math.abs(dy) >= Math.abs(dx) ? dy < 0 : dx < 0; // fingers up/left = further down/right
-                if (list.performAction(fwd ? android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                        : android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) { place(); return; }
+                boolean done = list.performAction(fwd ? android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                        : android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+                android.util.Log.i("LoungePointer", "scroll " + app + ": list " + list.getClassName() + (fwd ? " forward " : " back ") + (done ? "done" : "refused"));
+                if (done) { place(); return; }
+            } else {
+                android.util.Log.i("LoungePointer", "scroll " + app + ": no scrollable list under the cursor, swiping");
             }
             int len = Math.max(1, (int) Math.hypot(dx, dy));
             float k = Math.min(1f, (h * 0.45f) / len); // keep the swipe on screen
