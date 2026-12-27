@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0c0e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f3f5" media="(prefers-color-scheme: light)">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>Set up the Lounge remote</title>
+<style>
+@font-face { font-family: "Lounge"; src: url(/font.ttf) format("truetype"); font-weight: 200 800; font-display: swap; }
+:root {
+  --ground: #0b0c0e; --raised: #16181c; --line: rgba(255,255,255,.08);
+  --ink: #f4f3f1; --soft: rgba(244,243,241,.68); --amber: #f5b54a; --amber-ink: #241a06; --live: #4cd964;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root { --ground: #f3f3f5; --raised: #ffffff; --line: rgba(15,16,20,.08);
+    --ink: #121317; --soft: rgba(18,19,23,.66); --amber: #a86b0d; --amber-ink: #fffaf0; --live: #1f8a3a; color-scheme: light; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 17px/1.5 "Lounge", -apple-system, system-ui, sans-serif;
+  padding: calc(env(safe-area-inset-top, 0px) + 28px) 22px calc(env(safe-area-inset-bottom, 0px) + 28px); }
+main { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+h1 { font-size: 30px; line-height: 1.15; font-weight: 750; margin: 0 0 4px; letter-spacing: -.01em; }
+p { margin: 0; color: var(--soft); }
+.card { background: var(--raised); border: 1px solid var(--line); border-radius: 22px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+.card h2 { font-size: 19px; margin: 0; font-weight: 700; color: var(--ink); }
+ol { margin: 0; padding-left: 22px; color: var(--soft); }
+li { margin: 4px 0; }
+b { color: var(--ink); font-weight: 650; }
+.btn { display: block; text-align: center; text-decoration: none; font-weight: 700; font-size: 17px; min-height: 52px; line-height: 52px;
+  border-radius: 16px; background: var(--amber); color: var(--amber-ink); }
+.btn.quiet { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+.code { font-size: 22px; font-weight: 700; letter-spacing: .06em; color: var(--ink); font-variant-numeric: tabular-nums; }
+.done { color: var(--live); font-weight: 700; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Set up the Lounge remote</h1>
+  <p>Do this once on each phone. After that the remote opens straight away, even when the TV is off.</p>
+
+  <section class="card" id="ready" hidden>
+    <h2 class="done">Certificate installed</h2>
+    <p>This phone already trusts your TV.</p>
+    <a class="btn" href="{{HTTPS}}">Open the remote</a>
+    <p>Then Share → Add to Home Screen, and delete the old Lounge icon.</p>
+  </section>
+
+  <section class="card" id="install">
+    <h2>1. Install the Lounge certificate</h2>
+    <a class="btn" href="/ca.crt">Install the Lounge certificate</a>
+    <ol>
+      <li>Tap <b>Allow</b>.</li>
+      <li>Open <b>Settings</b> → <b>Profile Downloaded</b> → <b>Install</b>.</li>
+      <li>Then <b>Settings</b> → <b>General</b> → <b>About</b> → <b>Certificate Trust Settings</b> → turn on <b>Lounge Home CA</b>.</li>
+    </ol>
+    <p>Check this code matches the one on your TV:</p>
+    <div class="code">{{FP}}</div>
+  </section>
+
+  <section class="card" id="open">
+    <h2>2. Open the remote</h2>
+    <a class="btn quiet" href="{{HTTPS}}">Open the remote</a>
+    <p>Then Share → Add to Home Screen, and delete the old Lounge icon.</p>
+  </section>
+</main>
+<script>
+// If this phone already trusts the TV, a secure request succeeds: say so and lead with the remote.
+(() => {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), 2000);
+  fetch('{{HTTPS}}api/hello', { mode: 'no-cors', cache: 'no-store', signal: c.signal })
+    .then(() => { document.getElementById('ready').hidden = false; document.getElementById('open').hidden = true; })
+    .catch(() => {})
+    .finally(() => clearTimeout(t));
+})();
+</script>
+</body>
+</html>

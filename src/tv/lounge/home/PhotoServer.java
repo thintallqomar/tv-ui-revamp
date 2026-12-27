@@ -240,10 +240,25 @@ final class PhotoServer {
                 return;
             }
         }
-        handle(socket);
+        serve(socket, tls);
     }
 
-    private void handle(Socket s) {
+    /** Other Lounge pages (the remote at an old address) may read the API: https, a home address, our port. */
+    private static final java.util.regex.Pattern LOUNGE_ORIGIN = java.util.regex.Pattern.compile(
+            "https://(10\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[01])|192\\.168)\\.\\d{1,3}\\.\\d{1,3}:" + TLS_PORT);
+    /** The Origin allowed to read this response (CORS), or null. Set per request, read by send. */
+    private static final ThreadLocal<String> corsOrigin = new ThreadLocal<>();
+
+    /** The TV's IPv4 address as the phone reached it, for links on the setup page. */
+    private static String hostFor(Socket socket) {
+        InetAddress local = socket.getLocalAddress();
+        if (local instanceof Inet4Address) return local.getHostAddress();
+        String a = address();
+        return a == null ? "" : a.substring(0, a.indexOf(':'));
+    }
+
+    private void serve(Socket s, boolean tls) {
+        corsOrigin.remove();
         try (Socket socket = s) {
             socket.setSoTimeout(5000);
             InputStream in = socket.getInputStream();
@@ -262,13 +277,40 @@ final class PhotoServer {
             String album = SHOW.equals(query(target, "album")) ? SHOW : HOME;
             int length = 0;
             for (String line : lines) {
-                if (line.toLowerCase(Locale.ROOT).startsWith("content-length:")) {
+                String lower = line.toLowerCase(Locale.ROOT);
+                if (lower.startsWith("content-length:")) {
                     try { length = Integer.parseInt(line.substring(15).trim()); } catch (NumberFormatException ignored) { }
+                } else if (tls && lower.startsWith("origin:")) {
+                    String origin = line.substring(7).trim();
+                    if (LOUNGE_ORIGIN.matcher(origin).matches()) corsOrigin.set(origin);
+                }
+            }
+
+            if (!tls) {
+                // Plain HTTP is for setting a phone up only: the setup page, the home certificate,
+                // and what that page shows. Every control and photo goes over HTTPS.
+                boolean setup = "GET".equals(method)
+                        && ("/".equals(path) || "/ca.crt".equals(path) || "/icon.png".equals(path) || "/font.ttf".equals(path));
+                if (!setup) {
+                    send(out, 404, "text/plain", bytes("Open https://" + hostFor(socket) + ":" + TLS_PORT + "/"));
+                    return;
+                }
+                if ("/".equals(path)) {
+                    send(out, 200, "text/html; charset=utf-8", setupPage(hostFor(socket)));
+                    return;
                 }
             }
 
             if ("GET".equals(method) && "/".equals(path)) {
                 send(out, 200, "text/html; charset=utf-8", page());
+                return;
+            }
+            // Lets the remote at an old address check that a TV it finds is this one. No code needed,
+            // and nothing private: the home certificate is public.
+            if (tls && "GET".equals(method) && "/api/hello".equals(path)) {
+                String fp = HomeTls.fingerprint(app);
+                if (fp == null) send(out, 503, "text/plain", bytes("Not ready"));
+                else send(out, 200, "application/json", bytes("{\"lounge\":1,\"fp\":\"" + fp + "\"}"));
                 return;
             }
             // What the phone needs to keep the page on its home screen, and the TV's typeface.
@@ -608,6 +650,21 @@ final class PhotoServer {
         return null;
     }
 
+    /** The HTTP setup page: install the home certificate, check its code, open the secure remote. */
+    private byte[] setupPage(String host) throws IOException {
+        String fp = HomeTls.shortFingerprint(app);
+        String html;
+        try (InputStream raw = app.getResources().openRawResource(R.raw.setup)) {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[4096];
+            int n;
+            while ((n = raw.read(chunk)) > 0) buf.write(chunk, 0, n);
+            html = new String(buf.toByteArray(), StandardCharsets.UTF_8);
+        }
+        return bytes(html.replace("{{FP}}", fp == null ? "Not ready yet: reload in a moment" : fp)
+                .replace("{{HTTPS}}", "https://" + host + ":" + TLS_PORT + "/"));
+    }
+
     private byte[] page() throws IOException {
         try (InputStream raw = app.getResources().openRawResource(R.raw.frame)) {
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -634,6 +691,7 @@ final class PhotoServer {
                 + "Content-Type: " + type + "\r\n"
                 + "Content-Length: " + body.length + "\r\n"
                 + (cache ? "Cache-Control: max-age=86400\r\n" : "Cache-Control: no-store\r\n")
+                + (corsOrigin.get() != null ? "Access-Control-Allow-Origin: " + corsOrigin.get() + "\r\nVary: Origin\r\n" : "")
                 + "X-Content-Type-Options: nosniff\r\n"
                 + "Connection: close\r\n\r\n";
         out.write(head.getBytes(StandardCharsets.ISO_8859_1));

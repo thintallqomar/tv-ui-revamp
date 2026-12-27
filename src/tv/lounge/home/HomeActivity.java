@@ -2288,6 +2288,9 @@ public class HomeActivity extends Activity {
                 .show();
     }
 
+    private static volatile String homeFp;
+    private static volatile boolean homeFpAsked;
+
     private void updateQr() {
         String address = PhotoServer.address();
         if (address == null) { qrBox.setVisibility(View.GONE); return; }
@@ -2295,7 +2298,18 @@ public class HomeActivity extends Activity {
         if (resumed) showCodeBanner();
         // The QR code opens the page and no more. The code is not in it, so a visitor who scans it
         // cannot use the TV: the owner types the code, which the TV shows once (showCodeBanner).
-        qrCode.setText("Scan, or open " + address);
+        // The home certificate's short code, so the owner can check the phone setup page shows the same.
+        String fp = homeFp;
+        if (fp == null && !homeFpAsked) {
+            homeFpAsked = true;
+            new Thread(() -> {
+                String f = HomeTls.shortFingerprint(this);
+                if (f == null) { homeFpAsked = false; return; } // locked or not ready: ask again next time
+                homeFp = f;
+                runOnUiThread(() -> { if (!isDestroyed()) updateQr(); });
+            }, "home-fp").start();
+        }
+        qrCode.setText("Scan, or open " + address + (fp == null ? "" : "\nCheck code " + fp));
         qrCode.setLineSpacing(dp(4), 1f);
         String url = "http://" + address + "/";
         if (url.equals(qrFor)) return;

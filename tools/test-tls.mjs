@@ -46,7 +46,8 @@ const days = (Date.parse(c.valid_to) - Date.parse(c.valid_from)) / 86400000;
 result('certFields', c.subjectaltname === `IP Address:${ip}` && days <= 398, `${c.subjectaltname} ${days} days`);
 
 const noCode = await req(`${S}/api/state`, { ca }); // wrong-code request 1 of 2
-result('codeRequired', noCode.status === 403, `${noCode.status ?? noCode.error?.code}`);
+// 429 means this PC is locked out after earlier runs: the code is still required.
+result('codeRequired', noCode.status === 403 || noCode.status === 429, `${noCode.status ?? noCode.error?.code}`);
 
 if (code) {
   const st = await req(`${S}/api/state?code=${code}`, { ca });
@@ -57,6 +58,25 @@ if (code) {
 } else {
   console.log('SKIP  hello, wrongCode  (no code given)');
 }
+
+// ---- setup over HTTP, control over HTTPS only
+const hello = await req(`${S}/api/hello`, { ca });
+let hj = {};
+try { hj = JSON.parse(hello.body); } catch { /* checked below */ }
+result('helloNoCode', hello.status === 200 && Object.keys(hj).sort().join(',') === 'fp,lounge' && hj.lounge === 1, `${hello.status} ${hello.body}`);
+result('caMatchesHello', hj.fp === caFp, `${hj.fp?.slice(0, 16)} vs ${caFp.slice(0, 16)}`);
+
+const old = await req(`${H}/?code=0000`); // the setup page: routed before any code check
+result('oldIcon', old.status === 200 && old.body.toString().includes('Install the Lounge certificate'), `${old.status}`);
+
+const g = await req(`${H}/api/state?code=0000`);
+const p = await req(`${H}/api/key?k=up&code=0000`, { method: 'POST' });
+result('httpControlsGone', g.status === 404 && p.status === 404, `GET ${g.status}, POST ${p.status}`);
+
+const good = await req(`${S}/api/hello`, { ca, headers: { Origin: 'https://192.168.100.99:8766' } });
+result('corsAllowed', good.headers?.['access-control-allow-origin'] === 'https://192.168.100.99:8766', `${good.headers?.['access-control-allow-origin']}`);
+const evil = await req(`${S}/api/hello`, { ca, headers: { Origin: 'https://evil.example' } });
+result('corsForeign', evil.status === 200 && evil.headers['access-control-allow-origin'] === undefined, `${evil.headers?.['access-control-allow-origin']}`);
 
 // A client that connects and says nothing must not hold up other phones.
 const silent = net.connect(8766, ip);

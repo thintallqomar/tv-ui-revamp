@@ -5,7 +5,29 @@
 # locks this PC out for a minute. It refuses to start while the TV is in use, unless -Force.
 param([Parameter(Mandatory)][string]$Tv, [Parameter(Mandatory)][ValidatePattern('^\d{4}$')][string]$Code,
       [switch]$Full, [switch]$Force)
-$adb = "$env:LOCALAPPDATA\Android\platform-tools\adb.exe"; $s = "${Tv}:5555"; $b = "http://${Tv}:8765"
+$adb = "$env:LOCALAPPDATA\Android\platform-tools\adb.exe"; $s = "${Tv}:5555"; $b = "https://${Tv}:8766"
+# The remote is HTTPS with the TV's own certificate. Trust exactly that home CA (downloaded from the
+# setup port) for these requests, nothing more: no Windows store change, no check switched off.
+Add-Type -TypeDefinition @"
+using System.Net; using System.Net.Security; using System.Security.Cryptography.X509Certificates;
+public static class LoungeTrust {
+  public static X509Certificate2 Ca;
+  public static bool Check(object s, X509Certificate cert, X509Chain chain, SslPolicyErrors e) {
+    if ((e & SslPolicyErrors.RemoteCertificateNameMismatch) != 0 || (e & SslPolicyErrors.RemoteCertificateNotAvailable) != 0) return false;
+    var c = new X509Chain();
+    c.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+    c.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
+    c.ChainPolicy.ExtraStore.Add(Ca);
+    if (!c.Build(new X509Certificate2(cert))) return false;
+    return c.ChainElements[c.ChainElements.Count - 1].Certificate.Thumbprint == Ca.Thumbprint;
+  }
+  public static void Use() { ServicePointManager.ServerCertificateValidationCallback = Check; }
+}
+"@
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+try { [LoungeTrust]::Ca = New-Object Security.Cryptography.X509Certificates.X509Certificate2(,(Invoke-WebRequest -UseBasicParsing "http://${Tv}:8765/ca.crt" -TimeoutSec 8).Content) }
+catch { "Could not get the TV's home certificate from http://${Tv}:8765/ca.crt"; exit 2 }
+[LoungeTrust]::Use()
 $script:pass = 0; $script:fail = 0
 function Test-That($name, $ok, $detail) { if ($ok) { $script:pass++; "PASS  $name  $detail" } else { $script:fail++; "FAIL  $name  $detail" } }
 function Send-Api($q) { try { (Invoke-WebRequest -UseBasicParsing -Method Post "$b/api/$q&code=$Code" -TimeoutSec 8).Content | ConvertFrom-Json } catch { $null } }
@@ -46,7 +68,7 @@ $inp = Read-Json "/api/inputs?code=$Code"; Test-That 'inputs list' ($inp.Count -
 Test-That 'manifest carries a right code' ((Invoke-RestMethod "$b/manifest.webmanifest?code=$Code" -TimeoutSec 8 | Out-String) -match "code=$Code") ''
 Test-That 'KeyService enabled' ("$(& $adb -s $s shell settings get secure enabled_accessibility_services)" -match 'tv\.lounge\.home') ''
 Test-That 'no Lounge crash logged' (-not (& $adb -s $s logcat -d -b crash | Select-String 'tv\.lounge')) ''
-$idle = 1..6 | ForEach-Object { $t = New-Object Net.Sockets.TcpClient; $t.Connect($Tv, 8765); $t }
+$idle = 1..6 | ForEach-Object { $t = New-Object Net.Sockets.TcpClient; $t.Connect($Tv, 8766); $t }
 $sw = [Diagnostics.Stopwatch]::StartNew(); $ok = $null -ne (Get-State)
 Test-That 'served while 6 idle sockets open' $ok "$([int]$sw.ElapsedMilliseconds) ms"
 $idle | ForEach-Object { $_.Close() }
