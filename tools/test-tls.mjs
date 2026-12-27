@@ -87,6 +87,22 @@ const ms = Date.now() - t0;
 silent.destroy();
 result('silentSocket', during.status === 200 && ms < 2000, `${ms} ms`);
 
+// A client that trickles its handshake (one byte every 2 s) must still be cut off after about 5 s,
+// or a dozen of them would take every connection slot.
+const slow = net.connect(8766, ip);
+await new Promise((r) => slow.on('connect', r));
+const hello5 = Buffer.from([0x16, 0x03, 0x01, 0x02, 0x00, 0x01, 0x00, 0x01, 0xfc, 0x03, 0x03]);
+let sent = 0;
+const drip = setInterval(() => { if (sent < hello5.length && !slow.destroyed) slow.write(hello5.subarray(sent, ++sent)); }, 2000);
+const s0 = Date.now();
+const closedMs = await new Promise((r) => {
+  const done = () => r(Date.now() - s0);
+  slow.on('close', done); slow.on('error', done);
+  setTimeout(() => r(-1), 15000);
+});
+clearInterval(drip); slow.destroy();
+result('slowHandshake', closedMs > 0 && closedMs < 8000, closedMs < 0 ? 'still open after 15 s' : `${closedMs} ms`);
+
 export { caFp };
 console.log(fails ? `${fails} FAILED` : 'test-tls: all passed');
 process.exit(fails ? 1 : 0);

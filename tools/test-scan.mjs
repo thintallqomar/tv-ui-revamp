@@ -29,5 +29,29 @@ check('accept: other TV refused', await js("window.LoungeScan?.accept({ lounge: 
 check('accept: refused before the TV is known', await js("window.LoungeScan?.accept({ lounge: 1, fp: 'AB' }, null)") === false);
 check('accept: not a Lounge answer refused', await js("window.LoungeScan?.accept({}, 'AB')") === false);
 check('fpStored: remembers this TV', await until("localStorage.getItem('loungeFp') === 'MOCKFP'", 4000), String(await js("localStorage.getItem('loungeFp')")));
+
+// After the TV makes a new certificate (data cleared) and the phone trusts it again, the remote
+// must learn the new fingerprint, or it can never find the TV at a new address.
+await js("localStorage.setItem('loungeFp', 'OLDFP')");
+await send('Page.reload', {}, sessionId); await sleep(1500);
+check('fpRefresh: learns a changed fingerprint', await until("localStorage.getItem('loungeFp') === 'MOCKFP'", 4000), String(await js("localStorage.getItem('loungeFp')")));
+
+// A photo upload to the TV at another address is cross-origin. It must be a simple request
+// (no preflight, which the TV doesn't answer), so its content type must be CORS-safelisted.
+const upType = await js(`(async () => {
+  let seen;
+  const real = window.fetch;
+  window.fetch = (u, init) => { if (String(u).includes('/upload')) seen = String(new Request(u, init).headers.get('content-type')); return real(u, init); };
+  const c = document.createElement('canvas'); c.width = c.height = 8;
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+  const dt = new DataTransfer(); dt.items.add(new File([blob], 'a.png', { type: 'image/png' }));
+  const pick = document.getElementById('pick'); pick.files = dt.files; pick.dispatchEvent(new Event('change'));
+  for (let i = 0; i < 40 && seen === undefined; i++) await new Promise((r) => setTimeout(r, 100));
+  window.fetch = real;
+  return seen === undefined ? 'no upload' : seen;
+})()`);
+// 'null' = no content type at all. Otherwise only the three CORS-safelisted types avoid a preflight.
+const simple = upType === 'null' || ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data'].includes(String(upType).split(';')[0]);
+check('uploadNoPreflight: upload is a simple request', simple, String(upType));
 check('noPageErrors', errors === 0);
 console.log(bad ? `${bad} failed` : 'all passed'); proc.kill(); process.exit(bad ? 1 : 0);

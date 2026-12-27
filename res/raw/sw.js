@@ -2,7 +2,8 @@
 // Only the page itself is kept; every command, photo and setting goes to the TV.
 // __BUILD__ is the app version: a new Lounge build gives a new cache, picked up on the next open.
 const CACHE = 'lounge-__BUILD__';
-const SHELL = ['/', '/manifest.webmanifest', '/icon.png', '/font.ttf'];
+// Not the manifest: the TV writes the code into it, and a kept copy would lose that.
+const SHELL = ['/', '/icon.png', '/font.ttf'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));

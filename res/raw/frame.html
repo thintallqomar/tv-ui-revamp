@@ -628,11 +628,20 @@ window.addEventListener('error', (e) => {
   };
   let offlineSince = 0, scanning = false, lastScan = 0;
 
-  function learnFp() {
-    if (localStorage.getItem('loungeFp')) return;
-    fetch(base + '/api/hello', { cache: 'no-store' }).then((r) => r.json())
-      .then((j) => { if (j && j.lounge === 1 && typeof j.fp === 'string') localStorage.setItem('loungeFp', j.fp); })
-      .catch(() => {});
+  // Asked each time the TV answers, so a TV that made a new certificate (its data was cleared and
+  // the phone set up again) is remembered by its new one. A change is kept only once this code works there.
+  async function learnFp() {
+    try {
+      const j = await (await fetch(base + '/api/hello', { cache: 'no-store' })).json();
+      if (!j || j.lounge !== 1 || typeof j.fp !== 'string') return;
+      const known = localStorage.getItem('loungeFp');
+      if (known === j.fp) return;
+      if (known) {
+        const r = await fetch(url('/api/state'), { cache: 'no-store' });
+        if (r.status !== 200) return;
+      }
+      localStorage.setItem('loungeFp', j.fp);
+    } catch (_) { /* the TV went again: try next time */ }
   }
 
   function maybeScan() {
@@ -1106,7 +1115,9 @@ window.addEventListener('error', (e) => {
       try {
         const body = await shrink(f);
         // Ride out a Wi-Fi drop: the upload waits and tries again on its own.
-        await call('/upload', { album: 'home' }, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body, retries: 6 });
+        // Sent without a content type (the TV reads the bytes), so it stays a simple request
+        // with no preflight when the TV is at another address than this page.
+        await call('/upload', { album: 'home' }, { method: 'POST', body: new Blob([body]), retries: 6 });
         sent++;
         bar.style.width = (sent / files.length * 100) + '%';
       } catch (e) {

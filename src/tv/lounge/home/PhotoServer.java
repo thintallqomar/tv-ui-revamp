@@ -104,6 +104,13 @@ final class PhotoServer {
     /** Open connections; past MAX_OPEN new ones are closed at once, so slow clients cannot pile up. */
     private final java.util.concurrent.Semaphore open = new java.util.concurrent.Semaphore(MAX_OPEN);
     private static final int MAX_OPEN = 12;
+    /** Closes HTTPS connections whose handshake is not done 5 s after they arrive. */
+    private static final java.util.concurrent.ScheduledExecutorService DEADLINES =
+            Executors.newSingleThreadScheduledExecutor((r) -> {
+                Thread t = new Thread(r, "lounge-tls-deadline");
+                t.setDaemon(true);
+                return t;
+            });
     /** Wrong codes per phone (by address): a lock that doubles each time, so guessing never pays. */
     private static final class Tries { int wrong, locks; long lockedUntil; }
     private final java.util.Map<String, Tries> tries = new java.util.HashMap<>();
@@ -228,12 +235,19 @@ final class PhotoServer {
     private void handle(Socket s, boolean tls) {
         Socket socket = s;
         if (tls) {
+            // The read timeout limits each read only: a client trickling one byte every few seconds
+            // could hold the handshake (and a connection slot) for hours. Cut it off at 5 s overall.
+            java.util.concurrent.ScheduledFuture<?> cut = DEADLINES.schedule(() -> {
+                try { s.close(); } catch (IOException ignored) { }
+            }, 5, java.util.concurrent.TimeUnit.SECONDS);
             try {
                 s.setSoTimeout(5000);
                 javax.net.ssl.SSLSocket t = HomeTls.wrap(app, s);
                 socket = t;
                 t.startHandshake();
+                cut.cancel(false);
             } catch (IOException e) {
+                cut.cancel(false);
                 android.util.Log.w("Lounge", "https handshake: " + e.getMessage());
                 try { socket.close(); } catch (IOException ignored) { }
                 try { s.close(); } catch (IOException ignored) { }

@@ -41,7 +41,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/hello": return self.out({"lounge": 1, "fp": "MOCKFP"})
         if p == "/sw.js": return self.out(open(SW, "rb").read().replace(b"__BUILD__", b"dev"), "text/javascript")
         if p == "/icon.png": return self.out(b'<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180"><rect width="180" height="180" fill="#13203A"/><path d="M90 41 139 83v56h-30v-34H71v34H41V83z" fill="#F5B54A"/></svg>', "image/svg+xml")
-        if p == "/manifest.webmanifest": return self.out({"name": "Lounge"})
+        if p == "/manifest.webmanifest":  # as on the TV: with the right code the app starts with it
+            return self.out({"name": "Lounge", "start_url": "/?code=" + CODE[0] if q.get("code") == CODE else "/"}, "application/manifest+json")
         if p == "/settings": return self.out(STATE)
         if p == "/list": return self.out(["%013d.jpg" % i for i in range(7)])
         if p == "/photo": return self.out(photo(int(q["name"][0][:13])), "image/svg+xml")

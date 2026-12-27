@@ -24,6 +24,10 @@ await send('Page.navigate', { url: B + '/?code=0000' }, sessionId); await sleep(
 await js("navigator.serviceWorker ? Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise((r) => setTimeout(() => r(false), 4000))]) : false");
 if (!(await js('!!navigator.serviceWorker?.controller'))) { await send('Page.reload', {}, sessionId); await sleep(1500); }
 const controlled = await js('!!navigator.serviceWorker?.controller');
+// The page points its manifest at ?code=… so a Home Screen app starts with the code. The phone's
+// copy must not swap that for the copy fetched without a code.
+const start = await js("fetch('/manifest.webmanifest?code=0000').then((r) => r.json()).then((j) => j.start_url)");
+check('manifestKeepsCode: start_url carries the code under the worker', controlled && start === '/?code=0000');
 
 await net(true);
 await send('Page.reload', {}, sessionId);
