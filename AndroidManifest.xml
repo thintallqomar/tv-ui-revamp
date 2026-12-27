@@ -16,6 +16,12 @@
     <!-- Granted by install.ps1 (pm grant): lets Home switch its Home button handler back on
          after Android turns it off, which it does whenever the app is force-stopped. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- Control Centre, Pair a remote: finds and pairs a Bluetooth remote without the stock
+         settings screens. Granted by install.ps1. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />

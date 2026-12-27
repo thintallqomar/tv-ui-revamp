@@ -1750,6 +1750,7 @@ public class HomeActivity extends Activity {
         if (SCREENSAVER) addControlButton("Photos", this::startAmbient);
         addControlButton("Settings", this::openSettings);
         addControlButton("Phone remote", this::phoneRemote);
+        addControlButton("Pair a remote", () -> RemotePairing.show(this));
         addControlButton("Screen share", () -> openPackage("com.hisilicon.miracast"));
         addControlButton("Close", () -> { });
         return control;

@@ -35,6 +35,9 @@ $list = @($current -split ':' | Where-Object { $_ -and $_ -ne 'null' -and $_ -ne
 & $adb -s $s shell cmd notification allow_listener "$pkg/$pkg.MediaListener"
 # Wi-Fi icon: Android shows the network's name only to apps with location access.
 & $adb -s $s shell pm grant $pkg android.permission.ACCESS_FINE_LOCATION
+# Control Centre, Pair a remote: finding and pairing Bluetooth remotes.
+& $adb -s $s shell pm grant $pkg android.permission.BLUETOOTH_SCAN
+& $adb -s $s shell pm grant $pkg android.permission.BLUETOOTH_CONNECT
 if ($wasHome) { & $adb -s $s shell am start -n "$pkg/.HomeActivity" | Out-Null }
 "Accessibility: " + (& $adb -s $s shell settings get secure enabled_accessibility_services)
 "Home: " + (& $adb -s $s shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | Select-Object -Last 1)
