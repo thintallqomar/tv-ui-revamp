@@ -16,8 +16,9 @@ $junk = @(
   # request, with its automatic parts switched off as root (adb root; pm disable --user 0 ...;
   # adb unroot): .optimizeRegularly.broadcast.SchedulerBroadcast (optimises at start-up and
   # screen-on, force-stopping apps, Lounge included), com.cvte.myou.update.DownLoadService and
-  # com.cvte.myou.update.ui.UpdateDialogActivity (its self-updater), and
-  # com.cvte.tv.permission.ui.AppPermissionActivity (its App info screen).
+  # com.cvte.myou.update.ui.UpdateDialogActivity (its self-updater). Its App info screen
+  # (com.cvte.tv.permission.ui.AppPermissionActivity) stays on: nothing else on this TV opens
+  # App info, so it is what Lounge's App info shows (an app's permissions).
   'com.cvte.tv.pictorial',           # ad wallpapers
   'com.google.android.youtube.tv'    # refuses to run on this uncertified TV; SmartTube replaces it
 )
