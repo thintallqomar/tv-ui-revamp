@@ -1795,6 +1795,7 @@ public class HomeActivity extends Activity {
         addControlButton("Phone remote", this::phoneRemote);
         addControlButton("Pair a remote", () -> RemotePairing.show(this));
         addControlButton("Screen share", () -> openPackage("com.hisilicon.miracast"));
+        addControlButton("Factory menu", this::openFactoryMenu);
         addControlButton("Close", () -> { });
         return control;
     }
@@ -2608,6 +2609,16 @@ public class HomeActivity extends Activity {
         Intent i = getPackageManager().getLaunchIntentForPackage("com.cvte.settings");
         if (i == null) i = new Intent(Settings.ACTION_SETTINGS);
         try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (RuntimeException ignored) { }
+    }
+
+    // The TV maker's factory menu, the one Menu then 1147 opens (USB debugging, ADB and the rest).
+    // It has no screen of its own: its service draws it over whatever is showing, given this command.
+    private void openFactoryMenu() {
+        Intent i = new Intent().setClassName("com.cvte.fac.menu", "com.cvte.fac.menu.app.TvMenuWindowManagerService")
+                .putExtra("com.cvte.fac.menu.commmand", "com.cvte.fac.menu.commmand.factory_menu"); // "commmand" is their spelling
+        boolean started;
+        try { started = startService(i) != null; } catch (RuntimeException e) { started = false; }
+        if (!started) android.widget.Toast.makeText(this, "The factory menu isn't on this TV.", android.widget.Toast.LENGTH_LONG).show();
     }
 
     private void appInfo(String pkg) {
