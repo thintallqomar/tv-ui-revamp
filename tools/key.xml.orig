@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<key_xml>
+    <hisi-key>
+        <key value="0x639cff00" name="KEY_POWER"      />      <!-- -->
+        <key value="0x2ed1ff00" name="KEY_MUTE"       />      <!-- -->
+        <key value="0x22ddff00" name="KEY_SOURCE"     />      <!-- -->
+        <key value="0x7986ff00" name="KEY_GUIDE"      />      <!--EPG -->
+        <key value="0x7a85ff00" name="KEY_ZOOM"       />      <!--ASPECT -->
+        <key value="0x7e81ff00" name="KEY_3D"         />      <!-- -->
+        <key value="0x7f80ff00" name="KEY_INFO"       />      <!-- -->
+        <key value="0x6d92ff00" name="KEY_1"          />      <!-- -->
+        <key value="0x6c93ff00" name="KEY_2"          />      <!-- -->
+        <key value="0x33ccff00" name="KEY_3"          />      <!-- -->
+        <key value="0x609fff00" name="KEY_4"          />      <!-- -->
+        <key value="0x718eff00" name="KEY_5"          />      <!-- -->
+        <key value="0x708fff00" name="KEY_6"          />      <!-- -->
+        <key value="0x37c8ff00" name="KEY_7"          />      <!-- -->
+        <key value="0x6b94ff00" name="KEY_8"          />      <!-- -->
+        <key value="0x758aff00" name="KEY_9"          />      <!-- -->
+        <key value="0x748bff00" name="KEY_0"          />      <!-- -->
+        <key value="0x3bc4ff00" name="KEY_SOUNDMODE"  />      <!-- -->
+        <key value="0x39c6ff00" name="KEY_PICTUREMODE"/>      <!-- -->
+        <key value="0x34cbff00" name="KEY_BACK"       />      <!-- -->
+        <key value="0x7887ff00" name="KEY_HOME"       />      <!-- -->
+        <key value="0x7788ff00" name="KEY_TVSETUP"    />      <!-- -->
+        <key value="0x6897ff00" name="KEY_MENU"       />      <!-- -->
+        <key value="0x35caff00" name="KEY_UP"         />      <!--key up-->
+        <key value="0x2dd2ff00" name="KEY_DOWN"       />      <!--key down-->
+        <key value="0x3ec1ff00" name="KEY_RIGHT"      />      <!--key right-->
+        <key value="0x6699ff00" name="KEY_LEFT"       />      <!--key left -->
+        <key value="0x31ceff00" name="KEY_ENTER"      />      <!--key ok -->
+        <key value="0x30cfff00" name="KEY_CHANNELUP"  />      <!-- -->
+        <key value="0x629dff00" name="KEY_CHANNELDOWN"/>      <!-- -->
+        <key value="0x6f90ff00" name="KEY_VOLUMEUP"   />      <!-- -->
+        <key value="0x6798ff00" name="KEY_VOLUMEDOWN" />      <!-- -->
+        <key value="0x649bff00" name="KEY_RED"        />      <!-- -->
+        <key value="0x659aff00" name="KEY_GREEN"      />      <!-- -->
+        <key value="0x3fc0ff00" name="KEY_YELLOW"     />      <!-- -->
+        <key value="0x3dc2ff00" name="KEY_BLUE"       />      <!-- -->
+        <key value="0x3cc3ff00" name="KEY_REWIND"     />      <!--快退 -->
+        <key value="0x25daff00" name="KEY_PLAYPAUSE"  />      <!-- -->
+        <key value="0x29d6ff00" name="KEY_STOP"       />      <!-- -->
+        <key value="0x2fd0ff00" name="KEY_FASTFORWARD"    />      <!--快进 -->
+        <key value="0x7b84ff00" name="KEY_PAGEUP"     />      <!--PAGEUP -->
+        <key value="0x7689ff00" name="KEY_PAGEDOWN"   />      <!--PAGEDOWN -->
+        <key value="0x26d9ff00" name="KEY_SUBTITLE"   />      <!--SUBTITLE -->
+        <key value="0x6996ff00" name="KEY_NICAM"      />      <!--NICAM MTS/HOLD -->
+        <key value="0x6a95ff00" name="KEY_TELETXT"    />      <!--TELETXT CC -->
+        <key value="0x738cff00" name="KEY_CC"         />      <!--Internet/REVEAL -->
+        <key value="0x7d82ff00" name="KEY_HDMI"       />      <!--Swap -->
+        <key value="0x38c7ff00" name="WINDOW"       />      <!--PIP/Cancel AV quicksetting-->
+        <key value="0x9a65ff00" name="KEY_RECALL"     />      <!--NULL -->
+    </hisi-key>
+
+    <other-key>
+        <key value="0x639cff00" name="KEY_POWER"      />      <!-- -->
+        <key value="0x2ed1ff00" name="KEY_MUTE"       />      <!-- -->
+        <key value="0x22ddff00" name="KEY_SOURCE"     />      <!-- -->
+        <key value="0x7986ff00" name="KEY_GUIDE"      />      <!--EPG -->
+        <key value="0x7a85ff00" name="KEY_ZOOM"       />      <!--ASPECT -->
+        <key value="0x7e81ff00" name="KEY_3D"         />      <!-- -->
+        <key value="0x7f80ff00" name="KEY_INFO"       />      <!-- -->
+        <key value="0x6d92ff00" name="KEY_1"          />      <!-- -->
+        <key value="0x6c93ff00" name="KEY_2"          />      <!-- -->
+        <key value="0x33ccff00" name="KEY_3"          />      <!-- -->
+        <key value="0x609fff00" name="KEY_4"          />      <!-- -->
+        <key value="0x718eff00" name="KEY_5"          />      <!-- -->
+        <key value="0x708fff00" name="KEY_6"          />      <!-- -->
+        <key value="0x37c8ff00" name="KEY_7"          />      <!-- -->
+        <key value="0x6b94ff00" name="KEY_8"          />      <!-- -->
+        <key value="0x758aff00" name="KEY_9"          />      <!-- -->
+        <key value="0x748bff00" name="KEY_0"          />      <!-- -->
+        <key value="0x3bc4ff00" name="KEY_SOUNDMODE"  />      <!-- -->
+        <key value="0x39c6ff00" name="KEY_PICTUREMODE"/>      <!-- -->
+        <key value="0x34cbff00" name="KEY_BACK"       />      <!-- -->
+        <key value="0x7887ff00" name="KEY_HOME"       />      <!-- -->
+        <key value="0x7788ff00" name="KEY_TVSETUP"    />      <!-- -->
+        <key value="0x6897ff00" name="KEY_MENU"       />      <!-- -->
+        <key value="0x35caff00" name="KEY_UP"         />      <!--key up-->
+        <key value="0x2dd2ff00" name="KEY_DOWN"       />      <!--key down-->
+        <key value="0x3ec1ff00" name="KEY_RIGHT"      />      <!--key right-->
+        <key value="0x6699ff00" name="KEY_LEFT"       />      <!--key left -->
+        <key value="0x31ceff00" name="KEY_ENTER"      />      <!--key ok -->
+        <key value="0x30cfff00" name="KEY_CHANNELUP"  />      <!-- -->
+        <key value="0x629dff00" name="KEY_CHANNELDOWN"/>      <!-- -->
+        <key value="0x6f90ff00" name="KEY_VOLUMEUP"   />      <!-- -->
+        <key value="0x6798ff00" name="KEY_VOLUMEDOWN" />      <!-- -->
+        <key value="0x649bff00" name="KEY_RED"        />      <!-- -->
+        <key value="0x659aff00" name="KEY_GREEN"      />      <!-- -->
+        <key value="0x3fc0ff00" name="KEY_YELLOW"     />      <!-- -->
+        <key value="0x3dc2ff00" name="KEY_BLUE"       />      <!-- -->
+        <key value="0x3cc3ff00" name="KEY_REWIND"     />      <!--快退 -->
+        <key value="0x25daff00" name="KEY_PLAYPAUSE"  />      <!-- -->
+        <key value="0x29d6ff00" name="KEY_STOP"       />      <!-- -->
+        <key value="0x2fd0ff00" name="KEY_FASTFORWARD"    />      <!--快进 -->
+        <key value="0x7b84ff00" name="KEY_PAGEUP"     />      <!--PAGEUP -->
+        <key value="0x7689ff00" name="KEY_PAGEDOWN"   />      <!--PAGEDOWN -->
+        <key value="0x26d9ff00" name="KEY_SUBTITLE"   />      <!--SUBTITLE -->
+        <key value="0x6996ff00" name="KEY_NICAM"      />      <!--NICAM MTS/HOLD -->
+        <key value="0x6a95ff00" name="KEY_TELETXT"    />      <!--TELETXT CC -->
+        <key value="0x738cff00" name="KEY_CC"         />      <!--Internet/REVEAL -->
+        <key value="0x7d82ff00" name="KEY_HDMI"       />      <!--Swap -->
+        <key value="0x38c7ff00" name="KEY_CVBS"       />      <!--PIP/Cancel AV quicksetting-->
+        <key value="0x9a65ff00" name="KEY_RECALL"     />      <!--NULL -->
+    </other-key>
+</key_xml>

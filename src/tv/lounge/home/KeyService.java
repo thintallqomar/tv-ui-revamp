@@ -59,6 +59,11 @@ public class KeyService extends AccessibilityService {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) later(() -> open(this, true));
             return true;
         }
+        if (code == KeyEvent.KEYCODE_F12) {
+            // The Hisense remote's Power button (key.xml maps it to F12): the power menu.
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) later(() -> PowerMenu.open(this));
+            return true;
+        }
         if (event.getKeyCode() != KeyEvent.KEYCODE_HOME) return false;
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             if (event.getRepeatCount() == 0) {

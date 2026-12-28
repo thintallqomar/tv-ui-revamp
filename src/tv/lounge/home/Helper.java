@@ -68,6 +68,16 @@ final class Helper {
 
     static boolean wheel(int x, int y, float dx, float dy) { return taken(send("wheel " + x + " " + y + " " + dx + " " + dy)); }
 
+    /** The power menu: "off" or "restart". Waits up to waitMs for the helper to start first. */
+    static boolean power(String what, long waitMs) {
+        wanted();
+        long end = android.os.SystemClock.elapsedRealtime() + waitMs;
+        while (!ready() && android.os.SystemClock.elapsedRealtime() < end) {
+            try { Thread.sleep(200); } catch (InterruptedException e) { return false; }
+        }
+        return taken(send("power " + what));
+    }
+
     private static boolean taken(int r) { return r == DONE || r == UNKNOWN; }
 
     // ------------------------------------------------------------------ talking

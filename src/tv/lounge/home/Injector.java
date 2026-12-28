@@ -18,6 +18,7 @@ import java.lang.reflect.Method;
  *   key <code>              press and release a key        -> ok | no
  *   tap <x> <y>             touch down and up at a point     -> ok | no
  *   wheel <x> <y> <dx> <dy> mouse wheel scroll at a point    -> ok | no
+ *   power off | power restart   turn the TV off, or restart it -> ok
  *   ping                                                     -> pong
  * Anything else answers "bad"; a blank line gets no answer. It prints "ready" first and exits
  * when stdin ends.
@@ -58,6 +59,10 @@ public final class Injector {
                     if (p.length != 5) return "bad";
                     return wheel(Float.parseFloat(p[1]), Float.parseFloat(p[2]),
                             Float.parseFloat(p[3]), Float.parseFloat(p[4])) ? "ok" : "no";
+                case "power": // the power menu's Power off and Restart (shell may do both)
+                    if (p.length != 2 || !(p[1].equals("off") || p[1].equals("restart"))) return "bad";
+                    new ProcessBuilder("svc", "power", p[1].equals("off") ? "shutdown" : "reboot").start();
+                    return "ok";
                 default:
                     return "bad";
             }

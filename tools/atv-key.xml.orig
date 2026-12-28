@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="utf-8"?>
+<key_xml>
+    <hisi-key>
+        <key value="0x639cff00" name="KEY_POWER"                   />
+        <key value="0x2ed1ff00" name="KEY_MUTE"                    />
+        <key value="0x22ddff00" name="KEY_SOURCE"                  />
+        <key value="0x7986ff00" name="KEY_GUIDE"                   />
+        <key value="0x7a85ff00" name="KEY_ZOOM"                    />
+        <key value="0x7e81ff00" name="KEY_3D"                      />
+        <key value="0x7f80ff00" name="KEY_INFO"                    />
+        <key value="0x6d92ff00" name="KEY_1"                       />
+        <key value="0x6c93ff00" name="KEY_2"                       />
+        <key value="0x33ccff00" name="KEY_3"                       />
+        <key value="0x609fff00" name="KEY_4"                       />
+        <key value="0x718eff00" name="KEY_5"                       />
+        <key value="0x708fff00" name="KEY_6"                       />
+        <key value="0x37c8ff00" name="KEY_7"                       />
+        <key value="0x6b94ff00" name="KEY_8"                       />
+        <key value="0x758aff00" name="KEY_9"                       />
+        <key value="0x748bff00" name="KEY_0"                       />
+        <key value="0x3bc4ff00" name="KEY_SOUNDMODE"               />
+        <key value="0x39c6ff00" name="KEY_PICTUREMODE"             />
+        <key value="0x34cbff00" name="KEY_BACK"                    />
+        <key value="0x7887ff00" name="KEY_HOME"                    />
+        <key value="0x7788ff00" name="KEY_TVSETUP"                 />
+        <key value="0x6897ff00" name="KEY_MENU"                    />
+        <key value="0x35caff00" name="KEY_UP"                      />
+        <key value="0x2dd2ff00" name="KEY_DOWN"                    />
+        <key value="0x3ec1ff00" name="KEY_RIGHT"                   />
+        <key value="0x6699ff00" name="KEY_LEFT"                    />
+        <key value="0x31ceff00" name="KEY_ENTER"                   />
+        <key value="0x30cfff00" name="KEY_CHANNELUP"               />
+        <key value="0x629dff00" name="KEY_CHANNELDOWN"             />
+        <key value="0x6f90ff00" name="KEY_VOLUMEUP"                />
+        <key value="0x6798ff00" name="KEY_VOLUMEDOWN"              />
+        <key value="0x649bff00" name="KEY_RED"                     />
+        <key value="0x659aff00" name="KEY_GREEN"                   />
+        <key value="0x3fc0ff00" name="KEY_YELLOW"                  />
+        <key value="0x3dc2ff00" name="KEY_BLUE"                    />
+        <key value="0x3cc3ff00" name="KEY_REWIND"                  />
+        <key value="0x25daff00" name="KEY_PLAYPAUSE"               />
+        <key value="0x29d6ff00" name="KEY_STOP"                    />
+        <key value="0x2fd0ff00" name="KEY_FORWARD"                 />
+        <key value="0x7b84ff00" name="KEY_PAGEUP"                  />
+        <key value="0x7689ff00" name="KEY_PAGEDOWN"                />
+        <key value="0x26d9ff00" name="KEY_SUBTITLE"                />
+        <key value="0x6996ff00" name="KEY_NICAM"                   />
+        <key value="0x6a95ff00" name="KEY_TELETXT"                 />
+        <key value="0x738cff00" name="KEY_CC"                      />
+        <key value="0x7d82ff00" name="KEY_HDMI"                    />
+        <key value="0x38c7ff00" name="KEY_CVBS"                    />
+        <key value="0x9a65ff00" name="KEY_RECALL"                  />
+    </hisi-key>
+    <other-key>
+        <!-- IR customer1 -->
+        <key value="0xf708fb04" name="KEY_POWER"                   />
+        <key value="0xf609fb04" name="KEY_MUTE"                    />
+        <key value="0xee11fb04" name="KEY_1"                       />
+        <key value="0xed12fb04" name="KEY_2"                       />
+        <key value="0xec13fb04" name="KEY_3"                       />
+        <key value="0xeb14fb04" name="KEY_4"                       />
+        <key value="0xea15fb04" name="KEY_5"                       />
+        <key value="0xe916fb04" name="KEY_6"                       />
+        <key value="0xe817fb04" name="KEY_7"                       />
+        <key value="0xe718fb04" name="KEY_8"                       />
+        <key value="0xe619fb04" name="KEY_9"                       />
+        <key value="0xac53fb04" name="KEY_SLEEP_TIME"              />
+        <key value="0xef10fb04" name="KEY_0"                       />
+        <key value="0xe51afb04" name="KEY_CHANNEL_RECALL"          />
+        <key value="0xbc43fb04" name="KEY_QUICK_START2"            />
+        <key value="0xf40bfb04" name="KEY_QUICK_START1"            />
+        <key value="0xbf40fb04" name="KEY_UP"                      />
+        <key value="0xbe41fb04" name="KEY_DOWN"                    />
+        <key value="0xf807fb04" name="KEY_LEFT"                    />
+        <key value="0xf906fb04" name="KEY_RIGHT"                   />
+        <key value="0xbb44fb04" name="KEY_ENTER"                   />
+        <key value="0xd728fb04" name="KEY_MENU"                    />
+        <key value="0xa45bfb04" name="KEY_BACK"                    />
+        <key value="0xfd02fb04" name="KEY_VOLUMEUP"                />
+        <key value="0xfc03fb04" name="KEY_VOLUMEDOWN"              />
+        <key value="0xba45fb04" name="KEY_TV_INPUT"                />
+        <key value="0x837cfb04" name="KEY_HOME"                    />
+        <key value="0xff00fb04" name="KEY_CHANNELUP"               />
+        <key value="0xfe01fb04" name="KEY_CHANNELDOWN"             />
+        <key value="0xb24dfb04" name="KEY_PREVIOUSSONG"            />
+        <key value="0x8679fb04" name="KEY_PLAYPAUSE"               />
+        <key value="0xad52fb04" name="KEY_NEXTSONG"                />
+        <key value="0x708ffb04" name="KEY_RED"                     />
+        <key value="0x4fb0fb04" name="KEY_GREEN"                   />
+        <key value="0x45bafb04" name="KEY_YELLOW"                  />
+        <key value="0x718efb04" name="KEY_IR_MOUSE"                />
+        <key value="0xf10efb04" name="KEY_REWIND"                  />
+        <key value="0xcf30fb04" name="KEY_STOP"                    />
+        <key value="0x4eb1fb04" name="KEY_FASTFORWARD"             />
+
+
+        <!-- IR customer2 -->
+
+
+        <!-- IR customer3 -->
+
+
+        <!-- IR cvte fac -->
+        <key value="0xfe019088" name="KEY_POWER"                   />
+        <key value="0xea159088" name="KEY_EJECTCD"                 />
+        <key value="0xfd029088" name="KEY_1"                       />
+        <key value="0xed129088" name="KEY_2"                       />
+        <key value="0xf9069088" name="KEY_3"                       />
+        <key value="0xe9169088" name="KEY_4"                       />
+        <key value="0xfc039088" name="KEY_5"                       />
+        <key value="0xec139088" name="KEY_6"                       />
+        <key value="0xf8079088" name="KEY_7"                       />
+        <key value="0xe8179088" name="KEY_8"                       />
+        <key value="0xff009088" name="KEY_9"                       />
+        <key value="0xef109088" name="KEY_0"                       />
+        <key value="0xfb049088" name="KEY_MINUS"                   />
+        <key value="0xeb149088" name="KEY_DOT"                     />
+        <key value="0xf40b9088" name="KEY_CVT_FAC_AGING"           />
+        <key value="0xe7189088" name="KEY_CVT_FAC_MENU_SHOW"       />
+        <key value="0xf7089088" name="KEY_FACAPI_CVTE_RESET_F1"    />
+        <key value="0xbb449088" name="KEY_VOLUMEUP"                />
+        <key value="0xba459088" name="KEY_VOLUMEDOWN"              />
+        <key value="0xb7489088" name="KEY_CHANNELUP"               />
+        <key value="0xb6499088" name="KEY_CHANNELDOWN"             />
+        <key value="0xb8479088" name="KEY_LEFT"                    />
+        <key value="0xb44b9088" name="KEY_RIGHT"                   />
+        <key value="0xaf509088" name="KEY_DOWN"                    />
+        <key value="0xa9569088" name="KEY_UP"                      />
+        <key value="0xa8579088" name="KEY_ENTER"                   />
+        <key value="0xb54a9088" name="KEY_BACK"                    />
+        <key value="0xa6599088" name="KEY_HOME"                    />
+        <key value="0xb9469088" name="KEY_MENU"                    />
+        <key value="0xee119088" name="KEY_MUTE"                    />
+        <key value="0xfa059088" name="KEY_INFO"                    />
+        <key value="0xab549088" name="KEY_IR_MOUSE"                />
+        <key value="0xa45b9088" name="KEY_VOICE_INPUT"             />
+        <key value="0xaa559088" name="KEY_MEDIA_AUDIO_TRACK"       />
+        <key value="0xb34c9088" name="KEY_PRINT_SCREEN"            />
+        <key value="0xe31c9088" name="KEY_BLUE"                    />
+        <key value="0xe21d9088" name="KEY_RED"                     />
+        <key value="0xe11e9088" name="KEY_GREEN"                   />
+        <key value="0xe01f9088" name="KEY_YELLOW"                  />
+        <key value="0xbf409088" name="KEY_TV_INPUT"                />
+        <key value="0xf6099088" name="KEY_TV_INPUT_MEDIA"          />
+        <key value="0xbe419088" name="KEY_TTX"                     />
+        <key value="0xae519088" name="KEY_ASPECT"                  />
+        <key value="0xb24d9088" name="KEY_GUIDE"                   />
+        <key value="0xf30c9088" name="KEY_SUBTITLE"                />
+        <key value="0xf20d9088" name="KEY_SMODE"                   />
+        <key value="0xe41b9088" name="KEY_PMODE"                   />
+        <key value="0xf50a9088" name="KEY_FACAPI_DO_ATVSCAN"       />
+        <key value="0xcb349088" name="KEY_FACAPI_AT_CUS0"          />
+        <key value="0xca359088" name="KEY_FACAPI_AT_CUS1"          />
+        <key value="0xc9369088" name="KEY_FACAPI_ACT_VOLUME_MAX"   />
+        <key value="0xce319088" name="KEY_FACAPI_DO_CHANNELIMPCH"  />
+        <key value="0xc6399088" name="KEY_FACAPI_SRC_HDMI1"        />
+        <key value="0xc53a9088" name="KEY_FACAPI_SRC_HDMI2"        />
+        <key value="0xc43b9088" name="KEY_FACAPI_SRC_HDMI3"        />
+        <key value="0xde219088" name="KEY_FACAPI_SRC_HDMI4"        />
+        <key value="0xdb249088" name="KEY_FACAPI_SRC_ATV"          />
+        <key value="0xdd229088" name="KEY_FACAPI_SRC_DTV"          />
+        <key value="0xc33c9088" name="KEY_FACAPI_SRC_AV1"          />
+        <key value="0xd9269088" name="KEY_FACAPI_SRC_AV2"          />
+        <key value="0xdc239088" name="KEY_FACAPI_SRC_VGA"          />
+        <key value="0xc23d9088" name="KEY_FACAPI_SRC_YPBPR1"       />
+
+
+    </other-key>
+
+</key_xml>
