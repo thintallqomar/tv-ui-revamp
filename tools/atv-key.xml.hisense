@@ -104,6 +104,7 @@
         <key value="0xb748bf00" name="KEY_BACK" />  <!-- Hisense Back -->
         <key value="0xdf20bf00" name="KEY_HOME" />  <!-- Hisense circle: Home -->
         <key value="0xf20dbf00" name="KEY_F12" />  <!-- Hisense Power: Lounge opens its power menu -->
+        <key value="0xf20dbf00" name="KEY_POWER" />  <!-- the same code again, only so standby wakes on it -->
         <key value="0xbb44bf00" name="KEY_VOLUMEUP" />  <!-- Hisense Vol + -->
         <key value="0xbc43bf00" name="KEY_VOLUMEDOWN" />  <!-- Hisense Vol - -->
         <key value="0xf10ebf00" name="KEY_MUTE" />  <!-- Hisense Mute -->

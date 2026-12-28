@@ -635,6 +635,9 @@ body::before {
 <script>
 // Never a blank screen: any script error is shown, so it can be fixed.
 window.addEventListener('error', (e) => {
+  // A bare "Script error." with no error object comes from a script that isn't this page's,
+  // such as a Safari extension: this page's own script is inline, so its errors carry details.
+  if (!e.error && /^Script error\.?$/i.test(e.message || '')) return;
   const b = document.getElementById('boot');
   if (b) { b.hidden = false; b.textContent = 'Lounge could not start: ' + (e.message || 'unknown error') + '. Close it and open it again.'; }
 });

@@ -19,5 +19,21 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || !SHELL.includes(u.pathname)) return;
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request)));
+  // The TV first, so a new Lounge build shows on the first open; the kept copy only when the TV
+  // doesn't answer within FALLBACK_MS (off, asleep or out of reach).
+  e.respondWith(fresh(e.request).catch(() =>
+    caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request))));
 });
+
+const FALLBACK_MS = 2000;
+function fresh(req) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), FALLBACK_MS);
+  return fetch(req, { signal: ctl.signal, cache: 'no-store' }).then((r) => {
+    clearTimeout(t);
+    if (!r.ok) throw new Error('status ' + r.status);
+    const keep = r.clone();
+    caches.open(CACHE).then((c) => c.put(new URL(req.url).pathname, keep)).catch(() => {});
+    return r;
+  });
+}
