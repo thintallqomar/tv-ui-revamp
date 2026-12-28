@@ -369,6 +369,9 @@ final class PhotoServer {
             }
             int verdict = checkCode(from, given);
             if (verdict != 200) { send(out, verdict, "text/plain", bytes(verdict == 429 ? "Locked" : "Wrong code")); return; }
+            // An action from a phone (not the page's own polling) counts as someone using the TV,
+            // so it stays on after a power cut.
+            if (post) KeyService.lastKeyAt = android.os.SystemClock.elapsedRealtime();
 
             if (path.startsWith("/api/")) {
                 api(out, method, path, target);

@@ -49,6 +49,7 @@ public class KeyService extends AccessibilityService {
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
+        lastKeyAt = SystemClock.elapsedRealtime(); // any press keeps the TV on after a power cut
         if (code == KeyEvent.KEYCODE_TV_INPUT || (KEY_SOURCE != KeyEvent.KEYCODE_UNKNOWN && code == KEY_SOURCE)) {
             // Sources opens our input list instead of the stock screen's.
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) later(() -> openInputs(this));
@@ -296,8 +297,63 @@ public class KeyService extends AccessibilityService {
     };
 
     private final android.content.BroadcastReceiver screenOn = new android.content.BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { startWatch(20_000); }
+        @Override public void onReceive(Context c, Intent i) { markPower("on"); startWatch(20_000); }
     };
+
+    private final android.content.BroadcastReceiver screenOff = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { if (!shuttingDown) markPower("asleep"); }
+    };
+
+    // ------------------------------------------------------------------ power cuts
+    /*
+     * The Hisense remote's wake code lives in the TV's standby chip only while it has power; after
+     * a power cut the chip knows the original remote only, until Android starts and loads it again.
+     * So the TV is set (factory menu, General setting, Power mode: Bootup) to start whenever power
+     * comes back, and here, if it had been in standby before the cut, it goes back to standby. Then
+     * the Hisense Power button wakes it.
+     * The state is kept in device storage, readable at power-on before the user is unlocked:
+     *   on      the screen was on (a cut while watching: stay on)
+     *   asleep  standby, which on this TV is a light sleep: waking from it is not a fresh start,
+     *           so a fresh start found in this state means the power came back
+     *   off     a real power-off or restart: the next start is the owner's, stay on
+     */
+    static final String POWER_STATE = "power_state";
+    static final long BACK_TO_SLEEP_MS = 30_000; // from this service starting; the IR service has long loaded the code
+    private static boolean powerChecked;
+    /** The last key the TV received, any remote; 0 since this start-up. */
+    static volatile long lastKeyAt;
+
+    private android.content.SharedPreferences bootPrefs() {
+        return createDeviceProtectedStorageContext().getSharedPreferences("boot", MODE_PRIVATE);
+    }
+
+    /** commit, not apply: standby follows straight after the screen goes off. */
+    private void markPower(String state) {
+        try { bootPrefs().edit().putString(POWER_STATE, state).commit(); } catch (RuntimeException ignored) { }
+    }
+
+    private void checkPowerCut() {
+        if (powerChecked) return;
+        powerChecked = true;
+        String was;
+        try { was = bootPrefs().getString(POWER_STATE, "on"); } catch (RuntimeException e) { was = "on"; }
+        markPower("on");
+        if (!"asleep".equals(was)) return;
+        android.util.Log.i("Lounge", "power: started while in standby, so the power came back; standby again unless a key is pressed");
+        lastKeyAt = 0; // only presses from now on count, not keys the firmware sends while starting
+        handler.postAtTime(() -> {
+            if (lastKeyAt == 0) android.widget.Toast.makeText(this,
+                    "The power came back, so the TV is going back to standby. Press any button to keep it on.",
+                    android.widget.Toast.LENGTH_LONG).show();
+        }, POWER_CUT, SystemClock.uptimeMillis() + BACK_TO_SLEEP_MS - 8_000);
+        handler.postAtTime(() -> {
+            if (lastKeyAt != 0) { android.util.Log.i("Lounge", "power: a key was pressed, staying on"); return; }
+            boolean ok = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN); // the Standby of the power menu
+            android.util.Log.i("Lounge", "power: back to standby after the power came back: " + (ok ? "ok" : "failed"));
+        }, POWER_CUT, SystemClock.uptimeMillis() + BACK_TO_SLEEP_MS);
+    }
+
+    private static final Object POWER_CUT = new Object(); // the token of the two steps above
 
     /** Set once Android announces a shutdown; the screens that stop after it are not exits. */
     static volatile boolean shuttingDown;
@@ -308,6 +364,7 @@ public class KeyService extends AccessibilityService {
     private final android.content.BroadcastReceiver shutdown = new android.content.BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             shuttingDown = true; // the input screen stops after this; it must not count as an exit
+            markPower("off"); // a real power-off or restart: the next start is the owner's
             try {
                 android.content.SharedPreferences p = getSharedPreferences("home", MODE_PRIVATE);
                 int on = p.getInt("input_on", -1);
@@ -353,9 +410,11 @@ public class KeyService extends AccessibilityService {
         } else {
             registerReceiver(unlocked, new android.content.IntentFilter(Intent.ACTION_USER_UNLOCKED));
         }
-        registerReceiver(screenOn, new android.content.IntentFilter(Intent.ACTION_SCREEN_ON));
-        registerReceiver(shutdown, new android.content.IntentFilter(Intent.ACTION_SHUTDOWN));
         bootTv = SystemClock.elapsedRealtime() < 120_000; // only a fresh power-on
+        if (bootTv) checkPowerCut(); // before the screen receivers can overwrite the saved state
+        registerReceiver(screenOn, new android.content.IntentFilter(Intent.ACTION_SCREEN_ON));
+        registerReceiver(screenOff, new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF));
+        registerReceiver(shutdown, new android.content.IntentFilter(Intent.ACTION_SHUTDOWN));
         // Fresh power-on: this runs just before the screen lights up, so open Home now
         // rather than waiting to see the stock screen appear.
         if (bootTv) open(this, false);
@@ -421,7 +480,9 @@ public class KeyService extends AccessibilityService {
         if (running == this) running = null;
         handler.post(Pointer::drop);
         handler.removeCallbacks(watch);
+        handler.removeCallbacksAndMessages(POWER_CUT);
         try { unregisterReceiver(screenOn); } catch (IllegalArgumentException ignored) { }
+        try { unregisterReceiver(screenOff); } catch (IllegalArgumentException ignored) { }
         try { unregisterReceiver(shutdown); } catch (IllegalArgumentException ignored) { }
         try { unregisterReceiver(unlocked); } catch (IllegalArgumentException ignored) { }
         if (wifiLock != null) { wifiLock.release(); wifiLock = null; }
