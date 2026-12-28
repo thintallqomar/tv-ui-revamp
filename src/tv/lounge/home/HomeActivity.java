@@ -127,10 +127,11 @@ public class HomeActivity extends Activity {
             "com.phlox.tvwebbrowser",             // TV Bro's light build (the TV's own web engine)
     };
 
-    /** Names shown instead of the app's own, where two apps share one. */
+    /** Names shown instead of the app's own, where two apps share one or the app's own shouts. */
     static final Map<String, String> LABELS = new HashMap<>();
     static {
         LABELS.put("com.phlox.tvwebbrowser", "TV Bro Lite");
+        LABELS.put("com.cvte.tv.steward", "TV Assistant"); // its own name is "TV ASSISTANT"
     }
 
     static String label(String pkg, CharSequence own) {
@@ -145,6 +146,7 @@ public class HomeActivity extends Activity {
         BLURBS.put("com.google.android.youtube.tv", "Videos, music and live streams.");
         BLURBS.put("com.amazon.amazonvideo.livingroom", "Films and series.");
         BLURBS.put("com.spotify.tv.android", "Music and podcasts.");
+        BLURBS.put("com.cvte.tv.steward", "Free up memory, test the network.");
         BLURBS.put("com.android.vending", "Find more apps for the TV.");
         BLURBS.put("com.cricfytv.sports", "Live sport.");
         BLURBS.put("com.phlox.tvwebbrowser.gecko", "The web, made for the remote.");

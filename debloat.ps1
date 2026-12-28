@@ -12,7 +12,12 @@ $junk = @(
   'com.tcl.browser',                 # BrowseHere, pushed by the store
   'com.tubitv',                      # pushed by the store
   'com.cvte.tv.weather',
-  'com.cvte.tv.steward',             # "cleaner"
+  # com.cvte.tv.steward (TV Assistant, the cleaner) is kept since 28 Dec 2026, at the owner's
+  # request, with its automatic parts switched off as root (adb root; pm disable --user 0 ...;
+  # adb unroot): .optimizeRegularly.broadcast.SchedulerBroadcast (optimises at start-up and
+  # screen-on, force-stopping apps, Lounge included), com.cvte.myou.update.DownLoadService and
+  # com.cvte.myou.update.ui.UpdateDialogActivity (its self-updater), and
+  # com.cvte.tv.permission.ui.AppPermissionActivity (its App info screen).
   'com.cvte.tv.pictorial',           # ad wallpapers
   'com.google.android.youtube.tv'    # refuses to run on this uncertified TV; SmartTube replaces it
 )
