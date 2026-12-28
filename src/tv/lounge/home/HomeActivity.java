@@ -1125,8 +1125,10 @@ public class HomeActivity extends Activity {
         pill.setOnFocusChangeListener((v, has) -> {
             bg.setColor(has ? barFill : rest);
             // An amber ring and a little growth, so the selection is plain from across the room.
+            // It grows by padding, not scale, so the row lays out again and every gap stays dp(10).
             if (has) bg.setStroke(dp(3), FOCUS_AMBER); else bg.setStroke(0, Color.TRANSPARENT);
-            v.animate().scaleX(has ? 1.08f : 1f).scaleY(has ? 1.08f : 1f).setDuration(140).start();
+            int grow = has ? dp(3) : 0;
+            v.setPadding(dp(14) + grow, dp(9) + grow, dp(14) + grow, dp(9) + grow);
             iv.setColorFilter(has ? pillInk : barInk);
             iv.setAlpha(has || dayLook ? 1f : 0.8f);
             // The Wi-Fi pill keeps its words showing while there is no internet.
