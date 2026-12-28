@@ -617,7 +617,11 @@ public class HomeActivity extends Activity {
     // everything slow, so a few seconds after Home comes back it closes the ones nobody is using.
     // Android only lets this close idle background apps, never what is on screen or playing.
     // Keep media apps (Spotify, video apps) off this list: music may be playing in the background.
-    private static final String[] IDLE_HOGS = { "com.android.vending", "com.cvte.settings", "com.android.tv.settings", "com.cvte.fac.menu" };
+    // Tools, not things people leave playing. com.google.android.gms closes only Google's idle helper
+    // processes (gapps, gservices): its main process is always in use, and Android keeps it.
+    private static final String[] IDLE_HOGS = { "com.android.vending", "com.cvte.settings", "com.android.tv.settings",
+            "com.cvte.fac.menu", "com.cvte.tv.steward", "com.google.android.gms", "com.phlox.tvwebbrowser.gecko",
+            "com.phlox.tvwebbrowser", "com.esaba.downloader", "de.szalkowski.activitylauncher.oss" };
     private static long freedAt;
     private final Runnable freeMemory = () -> {
         // Only while Home is truly in front: an overlay such as the factory menu takes the focus.
