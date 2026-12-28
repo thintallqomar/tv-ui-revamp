@@ -67,7 +67,7 @@ public class KeyService extends AccessibilityService {
         }
         String app = hisenseApp(code);
         if (app != null || (code >= KeyEvent.KEYCODE_F4 && code <= KeyEvent.KEYCODE_F8)) {
-            // The Hisense remote's own buttons (key.xml maps them to F1 to F8): Netflix, YouTube
+            // The Hisense remote's own buttons (key.xml maps them to F1 to F8): Netflix (opens Apple TV), YouTube
             // (SmartTube here), Google Play, TV (back to the last input, HDMI 1 here),
             // 123 (Android's Settings), PVR (the last app), R/G/Y/B (the photo slideshow)
             // and TXT (the phone remote).
@@ -160,7 +160,7 @@ public class KeyService extends AccessibilityService {
     /** The app a Hisense app button opens, or null if the key is not one of them. */
     private static String hisenseApp(int code) {
         switch (code) {
-            case KeyEvent.KEYCODE_F1: return "com.netflix.mediaclient";
+            case KeyEvent.KEYCODE_F1: return "com.apple.atve.androidtv.appletv"; // the Netflix button opens Apple TV
             case KeyEvent.KEYCODE_F2: return "org.smarttube.stable"; // the YouTube button
             case KeyEvent.KEYCODE_F3: return "com.android.vending";
             default: return null;
@@ -318,7 +318,10 @@ public class KeyService extends AccessibilityService {
      *   off     a real power-off or restart: the next start is the owner's, stay on
      */
     static final String POWER_STATE = "power_state";
-    static final long BACK_TO_SLEEP_MS = 30_000; // from this service starting; the IR service has long loaded the code
+    // From this service starting, which is after Android has started: the IR service (a vendor
+    // service that starts long before) has loaded the code by then. Short, so the TV is back in
+    // standby as soon as it can be; the owner asked for that over a chance to keep it on.
+    static final long BACK_TO_SLEEP_MS = 3_000;
     private static boolean powerChecked;
     /** The last key the TV received, any remote; 0 since this start-up. */
     static volatile long lastKeyAt;
@@ -342,18 +345,13 @@ public class KeyService extends AccessibilityService {
         android.util.Log.i("Lounge", "power: started while in standby, so the power came back; standby again unless a key is pressed");
         lastKeyAt = 0; // only presses from now on count, not keys the firmware sends while starting
         handler.postAtTime(() -> {
-            if (lastKeyAt == 0) android.widget.Toast.makeText(this,
-                    "The power came back, so the TV is going back to standby. Press any button to keep it on.",
-                    android.widget.Toast.LENGTH_LONG).show();
-        }, POWER_CUT, SystemClock.uptimeMillis() + BACK_TO_SLEEP_MS - 8_000);
-        handler.postAtTime(() -> {
             if (lastKeyAt != 0) { android.util.Log.i("Lounge", "power: a key was pressed, staying on"); return; }
             boolean ok = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN); // the Standby of the power menu
             android.util.Log.i("Lounge", "power: back to standby after the power came back: " + (ok ? "ok" : "failed"));
         }, POWER_CUT, SystemClock.uptimeMillis() + BACK_TO_SLEEP_MS);
     }
 
-    private static final Object POWER_CUT = new Object(); // the token of the two steps above
+    private static final Object POWER_CUT = new Object(); // the token of the step above
 
     /** Set once Android announces a shutdown; the screens that stop after it are not exits. */
     static volatile boolean shuttingDown;
