@@ -74,7 +74,7 @@
     --pad-top: #ffffff;
     --pad-bottom: #f8f8fa;
     --pad-rim: rgba(15,16,20,.07);
-    --danger: #c23a2a;
+    --danger: #a82e1e; /* 4.5:1 or better on every light surface, the grey Forget button too */
     --field-line: rgba(15,16,20,.48);
     --live: #1f8a3a;
     --shadow: 0 1px 0 rgba(255,255,255,.9) inset, 0 16px 36px -20px rgba(20,22,30,.35);
@@ -166,7 +166,7 @@ body.offline #v-remote button, body.offline #v-remote .pad { opacity: .4; }
 /* ...marked by a quiet pointer in the middle, so the pad never reads as an empty box */
 .pad.ptr::before {
   content: ""; position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; translate: -50% -50%;
-  background: var(--faint); opacity: .55; pointer-events: none;
+  background: var(--faint); opacity: .9; pointer-events: none;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 3l13 7.5-5.6 1.6L15.5 19l-2.6 1.2-3.1-6.9L5 17z' fill='none' stroke='%23000' stroke-width='1.7' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
           mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 3l13 7.5-5.6 1.6L15.5 19l-2.6 1.2-3.1-6.9L5 17z' fill='none' stroke='%23000' stroke-width='1.7' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
 }
@@ -319,6 +319,8 @@ body.offline #v-remote button, body.offline #v-remote .pad { opacity: .4; }
 .group { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-m); padding: 16px; box-shadow: var(--shadow); }
 .group label { display: block; font-size: 14px; color: var(--soft); margin-bottom: 8px; }
 .group .note { font-size: 13px; color: var(--faint); margin: 10px 0 0; }
+/* Shown under the field, so the iPhone keyboard never covers it the way it covered a toast. */
+.group .note.err { color: var(--danger); font-weight: 600; }
 .group + .group { margin-top: 12px; }
 .inline { display: grid; grid-template-columns: 1fr auto; gap: 10px; }
 .inline .primary { width: auto; padding: 0 20px; height: 54px; }
@@ -335,6 +337,9 @@ select.field { -webkit-appearance: none; appearance: none; padding-right: 30px;
   background: var(--ink); color: var(--ground); font-size: 14px; font-weight: 600; text-align: center;
   transition: opacity .25s, transform .35s var(--ease); box-shadow: 0 12px 30px -10px rgba(0,0,0,.5);
 }
+/* A toast with an action (Undo after removing a photo) takes taps. */
+.toast.act { pointer-events: auto; display: flex; align-items: center; gap: 14px; padding: 4px 8px 4px 18px; }
+.toast.act button { min-height: 44px; padding: 0 10px; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 
 @media (prefers-reduced-motion: reduce) {
@@ -357,6 +362,7 @@ select.field { -webkit-appearance: none; appearance: none; padding-right: 30px;
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></symbol>
   <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></symbol>
   <symbol id="i-pointer" viewBox="0 0 24 24"><path d="M5.5 3.5 18.5 12l-5.8 1.5 3.4 5.9-2.4 1.4-3.4-5.9-4.3 4.2z"/></symbol>
   <symbol id="i-type" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="3"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></symbol>
   <symbol id="i-inputs" viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="13" rx="2.5"/><path d="M8 21h8M10 11h5M13 8.5l2.5 2.5-2.5 2.5"/></symbol>
@@ -423,7 +429,7 @@ select.field { -webkit-appearance: none; appearance: none; padding-right: 30px;
     <div class="keys">
       <button class="key" type="button" data-key="back" aria-label="Back"><svg><use href="#i-back"/></svg></button>
       <button class="key" type="button" data-key="home" aria-label="Home"><svg><use href="#i-home"/></svg></button>
-      <button class="key" type="button" data-vol="mute" id="mute-key" aria-label="Mute"><svg><use href="#i-mute"/></svg></button>
+      <button class="key" type="button" data-vol="mute" id="mute-key" aria-label="Mute"><svg><use href="#i-sound"/></svg></button>
       <div class="vol" role="group" aria-label="Volume">
         <button type="button" data-vol="down" aria-label="Volume down"><svg><use href="#i-minus"/></svg></button><i></i>
         <button type="button" data-vol="up" aria-label="Volume up"><svg><use href="#i-plus"/></svg></button>
@@ -493,6 +499,7 @@ select.field { -webkit-appearance: none; appearance: none; padding-right: 30px;
         <input class="field" id="name" type="text" maxlength="20" autocomplete="given-name" enterkeyhint="done" placeholder="No name">
         <button class="primary" id="name-save" type="button">Save</button>
       </div>
+      <p class="note err" id="name-err" role="alert" hidden></p>
       <p class="note" id="name-note">Home greets you by this name. Leave it empty for no name.</p>
     </div>
     <div class="group">
@@ -504,6 +511,7 @@ select.field { -webkit-appearance: none; appearance: none; padding-right: 30px;
         </div>
         <button class="primary" id="birthday-save" type="button">Save</button>
       </div>
+      <p class="note err" id="birthday-err" role="alert" hidden></p>
       <p class="note">That day Home says "Happy birthday". Only the day and month are kept.</p>
       <button class="danger" id="birthday-clear" type="button" hidden style="font-weight:600;font-size:14px;display:inline-flex;align-items:center;min-height:44px;margin-top:4px;padding:0">Remove birthday</button>
     </div>
@@ -511,7 +519,7 @@ select.field { -webkit-appearance: none; appearance: none; padding-right: 30px;
     <h2>This phone</h2>
     <div class="group">
       <div class="inline" style="align-items:center">
-        <div><div style="font-weight:600">Connected with code <span id="code-now"></span></div><div class="note" style="margin:2px 0 0">The TV won't show it again. Use it to add another phone. To keep Lounge on your home screen, tap Share, then Add to Home Screen.</div></div>
+        <div><div style="font-weight:600">Connected with code <span id="code-now"></span></div><div class="note" style="margin:2px 0 0">The TV won't show it again. Use it to add another phone.<span id="a2hs"> To keep Lounge on your home screen, tap Share, then Add to Home Screen.</span></div></div>
         <button class="secondary danger" id="forget" type="button" style="margin:0;width:auto;padding:0 16px">Forget</button>
       </div>
     </div>
@@ -559,6 +567,14 @@ select.field { -webkit-appearance: none; appearance: none; padding-right: 30px;
   <h3 id="forget-title" tabindex="-1">Forget this TV?</h3>
   <p>To connect again, you type the code <strong id="forget-code"></strong>. Note it first: the TV won't show it again.</p>
   <button class="primary" id="forget-go" type="button" style="background:var(--danger);color:var(--ground)">Forget</button>
+  <button class="secondary" type="button" data-close>Cancel</button>
+</div>
+
+<div class="sheet" id="s-clear" role="dialog" aria-modal="true" aria-labelledby="clear-title">
+  <div class="grab"></div>
+  <h3 id="clear-title" tabindex="-1">Remove every photo?</h3>
+  <p>They go from the TV for good. The photos on this phone stay.</p>
+  <button class="primary" id="clear-go" type="button" style="background:var(--danger);color:var(--ground)">Remove all</button>
   <button class="secondary" type="button" data-close>Cancel</button>
 </div>
 
@@ -739,15 +755,28 @@ window.addEventListener('error', (e) => {
 
   // ---------- toast ----------
   let toastTimer;
-  function toast(t) {
+  // `undo`, if given, adds an Undo button; the toast then stays 5 s, the time allowed to undo.
+  function toast(t, undo) {
     // Cleared first so the same words twice are read twice; long enough to read, then emptied.
     const el = $('#toast');
     el.textContent = '';
-    requestAnimationFrame(() => { el.textContent = t; el.classList.add('on'); });
+    el.classList.toggle('act', !!undo);
+    const hide = () => { el.classList.remove('on', 'act'); setTimeout(() => { if (!el.classList.contains('on')) el.textContent = ''; }, 300); };
+    requestAnimationFrame(() => {
+      el.textContent = t;
+      if (undo) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = 'Undo';
+        b.addEventListener('click', () => { clearTimeout(toastTimer); hide(); undo(); });
+        el.append(b);
+      }
+      el.classList.add('on');
+    });
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.classList.remove('on'); setTimeout(() => (el.textContent = ''), 300); },
-      Math.max(4000, t.split(' ').length * 400));
+    toastTimer = setTimeout(hide, undo ? UNDO_MS : Math.max(4000, t.split(' ').length * 400));
   }
+  const UNDO_MS = 5000;
 
   // ---------- gate ----------
   const digits = $$('.digits input');
@@ -772,7 +801,7 @@ window.addEventListener('error', (e) => {
   });
   async function tryCode(c) {
     $('#gate-hint').classList.remove('bad');
-    $('#gate-hint').textContent = 'Connecting...';
+    $('#gate-hint').textContent = 'Connecting…';
     code = c;
     try {
       await call('/settings');
@@ -961,7 +990,7 @@ window.addEventListener('error', (e) => {
     if (!b) return;
     if (b.dataset.key) { send('/api/key', { k: b.dataset.key }); if (b.closest('.pad')) flash(b.dataset.key); }
     else if (b.dataset.media) { send('/api/media', { a: b.dataset.media }); setTimeout(poll, 400); }
-    else if (b.dataset.vol === 'mute') { send('/api/volume', { a: 'mute' }); setTimeout(poll, 300); }
+    else if (b.dataset.vol === 'mute') { send('/api/volume', { a: 'mute' }); volAsked = true; setTimeout(poll, 300); }
     else if (b.hasAttribute('data-close')) closeSheets();
   });
   $$('[data-vol="up"],[data-vol="down"]').forEach((b) => {
@@ -974,8 +1003,10 @@ window.addEventListener('error', (e) => {
       first = setTimeout(() => { held = true; v(); timer = setInterval(v, 160); }, 420);
     });
     ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => b.addEventListener(ev, () => { stop(); poll(); }));
-    b.addEventListener('click', () => { if (!held) v(); held = false; });
+    // After the press, the next state shows the new level for a moment (volAsked, in poll).
+    b.addEventListener('click', () => { if (!held) v(); held = false; volAsked = true; setTimeout(poll, 350); });
   });
+  let volAsked = false;
 
   // ---------- now playing, volume ----------
   let pollTimer, appsSeq;
@@ -994,8 +1025,16 @@ window.addEventListener('error', (e) => {
         $('use', t).setAttribute('href', m.playing ? '#i-pause' : '#i-play');
       }
       $('#where').textContent = s.home ? 'Lounge' : m && m.playing ? m.app : 'TV';
-      $('#mute-key').setAttribute('aria-label', s.volume && s.volume.muted ? 'Unmute' : 'Mute');
-      $('#mute-key').classList.toggle('on', !!(s.volume && s.volume.muted));
+      const muted = !!(s.volume && s.volume.muted);
+      $('#mute-key').setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
+      $('#mute-key').classList.toggle('on', muted);
+      // The icon shows the sound as it is: a speaker with waves, crossed out only when muted.
+      $('use', $('#mute-key')).setAttribute('href', muted ? '#i-mute' : '#i-sound');
+      if (volAsked && s.volume && s.volume.max > 0) {
+        volAsked = false;
+        const v = s.volume;
+        toast(muted ? 'Muted' : 'Volume ' + (v.max === 100 ? v.level : Math.round(v.level * 100 / v.max) + '%'));
+      }
       remoteOn = !!s.remote;
       padSay();
       // The TV counts every app installed or removed: when the count moves, load the apps again.
@@ -1081,7 +1120,7 @@ window.addEventListener('error', (e) => {
   // Inputs
   $('#inputs-open').addEventListener('click', async () => {
     const list = $('#inputs-list');
-    list.innerHTML = '<div class="empty" style="padding:14px">Finding inputs...</div>';
+    list.innerHTML = '<div class="empty" style="padding:14px">Finding inputs…</div>';
     openSheet('#s-inputs');
     try {
       const inputs = await call('/api/inputs');
@@ -1159,43 +1198,77 @@ window.addEventListener('error', (e) => {
     listPhotos();
   });
 
+  // A removed photo goes from the grid at once but from the TV only after UNDO_MS, so a stray tap
+  // while scrolling can be undone. Leaving the page sends any removal still waiting.
+  const pendingRemove = new Map(); // photo name -> timer
+  async function removeNow(name) {
+    clearTimeout(pendingRemove.get(name));
+    pendingRemove.delete(name);
+    try { await post('/delete', { album: 'home', name }); }
+    catch (_) { toast("Couldn't remove that photo. Try again."); listPhotos(); }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) [...pendingRemove.keys()].forEach(removeNow);
+  });
+  const EMPTY_TEXT = $('#empty').textContent;
+  function showCount() {
+    const n = $$('#grid .ph:not([hidden])').length;
+    $('#count').textContent = n ? 'On the TV (' + n + ')' : 'On the TV';
+    $('#empty').textContent = EMPTY_TEXT;
+    $('#empty').hidden = n > 0;
+    $('#clear').hidden = n < 2;
+  }
+
   async function listPhotos() {
     let names;
-    try { names = await call('/list', { album: 'home' }); } catch (_) { return; }
+    try { names = await call('/list', { album: 'home' }); }
+    catch (e) {
+      // Say so, rather than leaving an empty grid that looks like no photos.
+      if (e.message !== 'code' && !$$('#grid .ph').length) {
+        $('#empty').textContent = "Couldn't load the photos. Check the TV is on, then open this tab again.";
+        $('#empty').hidden = false;
+      }
+      return;
+    }
+    names = names.filter((n) => !pendingRemove.has(n));
     const grid = $('#grid');
     grid.replaceChildren();
-    $('#count').textContent = names.length ? 'On the TV (' + names.length + ')' : 'On the TV';
-    $('#empty').hidden = names.length > 0;
-    $('#clear').hidden = names.length < 2;
-    for (const name of names) {
+    names.forEach((name, i) => {
       const tile = document.createElement('div');
       tile.className = 'ph';
       const img = document.createElement('img');
       img.loading = 'lazy';
-      img.alt = 'Photo on the TV';
+      img.alt = 'Photo ' + (i + 1) + ' of ' + names.length;
       img.onload = () => img.classList.add('ok');
       img.src = url('/photo', { album: 'home', name });
       const rm = document.createElement('button');
       rm.type = 'button';
-      rm.setAttribute('aria-label', 'Remove this photo');
+      rm.setAttribute('aria-label', 'Remove photo ' + (i + 1));
       rm.innerHTML = '<svg><use href="#i-x"/></svg>';
-      rm.addEventListener('click', async () => {
-        tile.classList.add('going');
-        const at = $$('#grid .ph').indexOf(tile);
-        try {
-          await post('/delete', { album: 'home', name }); tile.remove(); toast('Photo removed');
-          await listPhotos();
-          const left = $$('#grid .ph button');
-          (left[at] || left[at - 1] || $('#count')).focus(); // keep the place in the grid
-        }
-        catch (_) { tile.classList.remove('going'); toast("Couldn't remove that photo. Try again."); }
+      rm.addEventListener('click', () => {
+        const at = $$('#grid .ph:not([hidden])').indexOf(tile);
+        tile.hidden = true;
+        showCount();
+        const left = $$('#grid .ph:not([hidden]) button');
+        (left[at] || left[at - 1] || $('#count')).focus(); // keep the place in the grid
+        pendingRemove.set(name, setTimeout(() => removeNow(name), UNDO_MS));
+        toast('Photo removed', () => {
+          clearTimeout(pendingRemove.get(name));
+          pendingRemove.delete(name);
+          tile.hidden = false;
+          showCount();
+          rm.focus();
+        });
       });
       tile.append(img, rm);
       grid.append(tile);
-    }
+    });
+    showCount();
   }
-  $('#clear').addEventListener('click', async () => {
-    if (!confirm('Remove every photo from the TV?')) return;
+  $('#clear').addEventListener('click', () => openSheet('#s-clear'));
+  $('#clear-go').addEventListener('click', async () => {
+    closeSheets(true);
+    [...pendingRemove.keys()].forEach((n) => { clearTimeout(pendingRemove.get(n)); pendingRemove.delete(n); });
     try { await post('/clear', { album: 'home' }); toast('All photos removed'); } catch (_) { toast("Couldn't remove the photos. Try again."); }
     await listPhotos();
     $('#count').focus();
@@ -1212,7 +1285,8 @@ window.addEventListener('error', (e) => {
     $('#b-month').value = s.birthday ? String(+s.birthday.slice(0, 2)) : '';
     $('#b-day').value = s.birthday ? String(+s.birthday.slice(3)) : '';
     $('#birthday-clear').hidden = !s.birthday;
-    saved = { name: s.name || '', b: $('#b-day').value + '-' + $('#b-month').value };
+    fitDays();
+    saved ={ name: s.name || '', b: $('#b-day').value + '-' + $('#b-month').value };
     dirty();
   }
   // Save looks like an action only when there is something new to save.
@@ -1224,8 +1298,22 @@ window.addEventListener('error', (e) => {
   ['#name', '#b-day', '#b-month'].forEach((s) => { $(s).addEventListener('input', dirty); $(s).addEventListener('change', dirty); });
   async function loadSettings() {
     $('#code-now').textContent = $('#forget-code').textContent = code;
-    try { showSettings(await call('/settings')); } catch (_) {}
+    try { showSettings(await call('/settings')); }
+    catch (e) { if (e.message !== 'code') toast("Couldn't load the settings. Check the TV is on."); }
   }
+  // An error shown under its field, tied to it for VoiceOver; it goes as soon as the field changes.
+  function fieldError(errSel, fields, text) {
+    const el = $(errSel);
+    el.textContent = text;
+    el.hidden = !text;
+    fields.forEach((f) => {
+      if (text) { $(f).setAttribute('aria-invalid', 'true'); $(f).setAttribute('aria-describedby', errSel.slice(1)); }
+      else { $(f).removeAttribute('aria-invalid'); $(f).removeAttribute('aria-describedby'); }
+    });
+  }
+  $('#name').addEventListener('input', () => fieldError('#name-err', ['#name'], ''));
+  ['#b-day', '#b-month'].forEach((s) => $(s).addEventListener('change', () => fieldError('#birthday-err', ['#b-day', '#b-month'], '')));
+  if (navigator.standalone) $('#a2hs').hidden = true; // already on the Home Screen
   async function setting(q, said) {
     try { const s = await post('/settings', q); showSettings(s); if (said) toast(said(s)); }
     catch (e) { if (e.message !== 'code') toast("Couldn't save that. Try again."); }
@@ -1250,7 +1338,7 @@ window.addEventListener('error', (e) => {
   }));
   $('#name-save').addEventListener('click', () => {
     const n = $('#name').value.trim();
-    if (n && !/^\p{L}[\p{L} .'\-]{0,19}$/u.test(n)) { toast('Letters only, up to 20 (spaces and hyphens are fine).'); $('#name').focus(); return; }
+    if (n && !/^\p{L}[\p{L} .'\-]{0,19}$/u.test(n)) { fieldError('#name-err', ['#name'], 'Letters only, up to 20 (spaces and hyphens are fine).'); return; }
     setting({ name: n }, () => (n ? 'Home now greets you as ' + n : 'Name removed'));
   });
   $('#name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#name-save').click(); });
@@ -1259,10 +1347,17 @@ window.addEventListener('error', (e) => {
   const LENGTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   MONTHS.forEach((m, i) => $('#b-month').append(new Option(m, String(i + 1))));
   for (let d = 1; d <= 31; d++) $('#b-day').append(new Option(String(d), String(d)));
+  // Only days the chosen month has can be picked (29 February is allowed).
+  function fitDays() {
+    const m = +$('#b-month').value, len = m ? LENGTH[m - 1] : 31;
+    $$('#b-day option').forEach((o) => { if (o.value) { o.disabled = +o.value > len; o.hidden = +o.value > len; } });
+    if (+$('#b-day').value > len) { $('#b-day').value = String(len); dirty(); }
+  }
+  $('#b-month').addEventListener('change', fitDays);
   $('#birthday-save').addEventListener('click', () => {
     const m = +$('#b-month').value, d = +$('#b-day').value;
-    if (!m || !d) { toast('Choose a day and a month first.'); return; }
-    if (d > LENGTH[m - 1]) { toast(MONTHS[m - 1] + ' has ' + LENGTH[m - 1] + ' days.'); return; }
+    if (!m || !d) { fieldError('#birthday-err', ['#b-day', '#b-month'], 'Choose a day and a month first.'); return; }
+    if (d > LENGTH[m - 1]) { fieldError('#birthday-err', ['#b-day', '#b-month'], MONTHS[m - 1] + ' has ' + LENGTH[m - 1] + ' days.'); return; }
     setting({ birthday: String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0') }, () => 'Birthday saved');
   });
   $('#birthday-clear').addEventListener('click', async () => { await setting({ birthday: '' }, () => 'Birthday removed'); $('#b-day').focus(); });
