@@ -607,7 +607,37 @@ public class HomeActivity extends Activity {
         wifiCheck.run();
         watchMedia();
         if (System.currentTimeMillis() - weatherAt > WEATHER_MS) loadWeather();
+        handler.removeCallbacks(freeMemory);
+        handler.postDelayed(freeMemory, 5_000);
     }
+
+    // The TV has 1 GB. Apps that stay loaded after use (Play Store alone holds about 60 MB) make
+    // everything slow, so a few seconds after Home comes back it closes the ones nobody is using.
+    // Android only lets this close idle background apps, never what is on screen or playing.
+    // Keep media apps (Spotify, video apps) off this list: music may be playing in the background.
+    private static final String[] IDLE_HOGS = { "com.android.vending", "com.cvte.settings", "com.android.tv.settings", "com.cvte.fac.menu" };
+    private static long freedAt;
+    private final Runnable freeMemory = () -> {
+        // Only while Home is truly in front: an overlay such as the factory menu takes the focus.
+        if (!resumed || !hasWindowFocus()) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (freedAt != 0 && now - freedAt < 120_000) return;
+        freedAt = now;
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            // The factory menu's service stays loaded after its menu closes: stop it first, so its
+            // app is idle by the time the list below closes it.
+            try {
+                app.stopService(new Intent().setClassName("com.cvte.fac.menu",
+                        "com.cvte.fac.menu.app.TvMenuWindowManagerService"));
+                Thread.sleep(1_000);
+            } catch (RuntimeException | InterruptedException ignored) { }
+            android.app.ActivityManager am = app.getSystemService(android.app.ActivityManager.class);
+            for (String pkg : IDLE_HOGS) {
+                try { am.killBackgroundProcesses(pkg); } catch (RuntimeException ignored) { }
+            }
+        }, "free-memory").start();
+    };
 
     @Override
     protected void onPause() {
@@ -623,6 +653,7 @@ public class HomeActivity extends Activity {
         PhotoServer.codeUsed = null;
         if (front == this) front = null;
         handler.removeCallbacks(nextSlide);
+        handler.removeCallbacks(freeMemory);
         handler.removeCallbacks(idleCheck);
         handler.removeCallbacks(wifiCheck);
         handler.removeCallbacks(closeCards);

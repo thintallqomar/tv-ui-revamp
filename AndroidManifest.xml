@@ -10,6 +10,8 @@
          the same 2.4 GHz radio does not knock Wi-Fi off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Home closes idle apps (Play Store, Settings) so the 1 GB TV stays quick. -->
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <!-- The picture frame receives photos from phones on the home Wi-Fi. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
