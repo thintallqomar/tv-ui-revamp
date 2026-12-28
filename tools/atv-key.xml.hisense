@@ -107,6 +107,22 @@
         <key value="0xbb44bf00" name="KEY_VOLUMEUP" />  <!-- Hisense Vol + -->
         <key value="0xbc43bf00" name="KEY_VOLUMEDOWN" />  <!-- Hisense Vol - -->
         <key value="0xf10ebf00" name="KEY_MUTE" />  <!-- Hisense Mute -->
+        <key value="0xd22dbf00" name="KEY_F1" />  <!-- Hisense Netflix: Lounge opens Netflix -->
+        <key value="0x55aabf00" name="KEY_F2" />  <!-- Hisense YouTube: Lounge opens SmartTube -->
+        <key value="0xed12bf00" name="KEY_SOURCE" />  <!-- Hisense Input: Lounge's inputs list -->
+        <key value="0x9f60bf00" name="KEY_F3" />  <!-- Hisense Google Play: Lounge opens Play Store -->
+        <key value="0x34cbbf00" name="KEY_F7" />  <!-- Hisense R/G/Y/B: Lounge starts the photo slideshow -->
+        <key value="0x35cabf00" name="KEY_PLAYPAUSE" />  <!-- Hisense Play pad: play/pause -->
+        <key value="0xeb14bf00" name="KEY_MENU" />  <!-- Hisense menu (three lines): TV menu -->
+        <key value="0x2ad5bf00" name="KEY_TVSETUP" />  <!-- Hisense Assistant: Lounge Control Centre -->
+        <key value="0x33ccbf00" name="KEY_F5" />  <!-- Hisense 123: Lounge opens Android Settings -->
+        <key value="0xe21dbf00" name="KEY_GUIDE" />  <!-- Hisense EPG -->
+        <key value="0xe41bbf00" name="KEY_F4" />  <!-- Hisense TV: Lounge goes back to the last input -->
+        <key value="0xb54abf00" name="KEY_CHANNELUP" />  <!-- Hisense CH up -->
+        <key value="0xb44bbf00" name="KEY_CHANNELDOWN" />  <!-- Hisense CH down -->
+        <key value="0xe01fbf00" name="KEY_SUBTITLE" />  <!-- Hisense Subtitle -->
+        <key value="0xba45bf00" name="KEY_F8" />  <!-- Hisense TXT: Lounge opens the phone remote panel -->
+        <key value="0xa15ebf00" name="KEY_F6" />  <!-- Hisense PVR: Lounge opens the last app -->
 
 
         <!-- IR customer3 -->

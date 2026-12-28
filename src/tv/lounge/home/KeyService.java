@@ -64,6 +64,30 @@ public class KeyService extends AccessibilityService {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) later(() -> PowerMenu.open(this));
             return true;
         }
+        String app = hisenseApp(code);
+        if (app != null || (code >= KeyEvent.KEYCODE_F4 && code <= KeyEvent.KEYCODE_F8)) {
+            // The Hisense remote's own buttons (key.xml maps them to F1 to F8): Netflix, YouTube
+            // (SmartTube here), Google Play, TV (back to the last input, HDMI 1 here),
+            // 123 (Android's Settings), PVR (the last app), R/G/Y/B (the photo slideshow)
+            // and TXT (the phone remote).
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                later(() -> {
+                    try {
+                        if (code == KeyEvent.KEYCODE_F4) TvActivity.resume(this);
+                        // Not the TV maker's Settings: over HDMI it only shows a small input panel.
+                        else if (code == KeyEvent.KEYCODE_F5) startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        else if (code == KeyEvent.KEYCODE_F6) lastApp();
+                        else if (code == KeyEvent.KEYCODE_F7) shortcut(this, "slideshow");
+                        else if (code == KeyEvent.KEYCODE_F8) shortcut(this, "phone");
+                        else launchApp(app);
+                    } catch (RuntimeException e) {
+                        android.util.Log.w("Lounge", "hisense: key " + code + " failed", e);
+                    }
+                });
+            }
+            return true;
+        }
         if (event.getKeyCode() != KeyEvent.KEYCODE_HOME) return false;
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
             if (event.getRepeatCount() == 0) {
@@ -89,12 +113,78 @@ public class KeyService extends AccessibilityService {
         return true; // consume Home, so the firmware never sees it
     }
 
+    // ------------------------------------------------------------------ last app (Hisense PVR)
+    // Window changes tell us which app is in front. The last two apps (ones with a launcher
+    // entry, not Lounge or the stock launcher) are kept: PVR swaps between them, and from
+    // Lounge's Home it reopens the app just left.
+
+    private String frontPkg, lastApp, prevApp;
+    private final java.util.Map<String, Boolean> launchable = new java.util.HashMap<>();
+
+    private void noteFront(String pkg) {
+        if (pkg.equals(getPackageName()) || pkg.equals(STOCK_LAUNCHER)) { frontPkg = pkg; return; }
+        Boolean ok = launchable.get(pkg);
+        if (ok == null) {
+            android.content.pm.PackageManager pm = getPackageManager();
+            ok = pm.getLeanbackLaunchIntentForPackage(pkg) != null || pm.getLaunchIntentForPackage(pkg) != null;
+            launchable.put(pkg, ok);
+        }
+        if (!ok) return; // a volume bar or other system window: the app behind is still in front
+        frontPkg = pkg;
+        if (pkg.equals(lastApp)) return;
+        prevApp = lastApp;
+        lastApp = pkg;
+    }
+
+    private void lastApp() {
+        String target = lastApp != null && lastApp.equals(frontPkg) ? prevApp : lastApp;
+        if (target == null) {
+            android.widget.Toast.makeText(this, "No earlier app yet", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        launchApp(target);
+    }
+
+    /** Opens Home and runs a Hisense shortcut there (HomeActivity.EXTRA_SHORTCUT). */
+    static void shortcut(Context context, String which) {
+        Intent intent = new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_HOME)
+                .setComponent(new ComponentName(context, HomeActivity.class))
+                .putExtra(HomeActivity.EXTRA_SHORTCUT, which)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        allowStock = false;
+        context.startActivity(intent);
+    }
+
+    /** The app a Hisense app button opens, or null if the key is not one of them. */
+    private static String hisenseApp(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_F1: return "com.netflix.mediaclient";
+            case KeyEvent.KEYCODE_F2: return "org.smarttube.stable"; // the YouTube button
+            case KeyEvent.KEYCODE_F3: return "com.android.vending";
+            default: return null;
+        }
+    }
+
+    private void launchApp(String pkg) {
+        android.content.pm.PackageManager pm = getPackageManager();
+        Intent i = pm.getLeanbackLaunchIntentForPackage(pkg);
+        if (i == null) i = pm.getLaunchIntentForPackage(pkg);
+        if (i == null) {
+            android.widget.Toast.makeText(this, "That app isn't installed", android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { startActivity(i); } catch (RuntimeException e) { android.util.Log.w("Lounge", "hisense: can't open " + pkg, e); }
+    }
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence pkg = event.getPackageName();
         CharSequence cls = event.getClassName();
         if (pkg == null || cls == null) return;
+        noteFront(pkg.toString());
         // Backup: a stock launcher screen came up (switching the TV on, or a path we did not
         // catch). Any of its screens counts, not only its home page.
         String name = cls.toString();

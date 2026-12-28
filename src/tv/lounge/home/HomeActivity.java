@@ -61,6 +61,20 @@ import java.util.Set;
 public class HomeActivity extends Activity {
 
     static final String EXTRA_CONTROL = "control_centre";
+    /** A Hisense remote shortcut (KeyService): "slideshow" (R/G/Y/B) or "phone" (TXT). */
+    static final String EXTRA_SHORTCUT = "shortcut";
+
+    /** Runs the shortcut an intent asks for; true if it asked for one. */
+    private boolean shortcut(Intent intent) {
+        String s = intent.getStringExtra(EXTRA_SHORTCUT);
+        if (s == null || !built) return false;
+        intent.removeExtra(EXTRA_SHORTCUT); // once: not again when the screen is rebuilt
+        hideControl();
+        hideApps();
+        if ("slideshow".equals(s)) { if (!ambient) startAmbient(); }
+        else if ("phone".equals(s)) { endAmbient(); phoneRemote(); }
+        return true;
+    }
     static final long SHOW_MS = 10_000;           // photo in the slideshow
     static final long IDLE_MS = 5 * 60_000;       // untouched Home starts the slideshow
     static final long WEATHER_MS = 30 * 60_000;
@@ -512,6 +526,8 @@ public class HomeActivity extends Activity {
         if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_CONTROL, false)) {
             handler.post(this::showControl);
         }
+        final Intent started = getIntent();
+        if (started != null) handler.post(() -> shortcut(started));
         // If the TV was left on an input (for example after a restart), put Android back on screen.
         // The firmware may also power on straight into the last input (HDMI): on a fresh start
         // always switch back, as if we had chosen that input ourselves.
@@ -627,6 +643,7 @@ public class HomeActivity extends Activity {
             return;
         }
         if (intent.getBooleanExtra(EXTRA_CONTROL, false)) { showControl(); return; }
+        if (shortcut(intent)) return;
         // Home pressed while already home: close everything, back to the first card.
         hideControl();
         hideApps();
