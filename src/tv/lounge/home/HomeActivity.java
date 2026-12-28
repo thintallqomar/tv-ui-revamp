@@ -1328,7 +1328,13 @@ public class HomeActivity extends Activity {
         bg.setCornerRadius(dp(22));
         card.setBackground(bg);
         card.setClipToOutline(true);
-        card.setElevation(dp(day ? 6 : 3));
+        // No shadows: the pile's order comes from translationZ (layoutCards), and on this TV's
+        // graphics chip the large soft shadows that Z casts cost a sixth of every frame while
+        // the cards slide. The rim and the dimming already set each card apart.
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            card.setOutlineAmbientShadowColor(Color.TRANSPARENT);
+            card.setOutlineSpotShadowColor(Color.TRANSPARENT);
+        }
 
         boolean light = day || luminance(app.edge) > 0.45f;
         int ink = day ? DAY_INK : light ? DARK_TEXT : WHITE;
@@ -1524,9 +1530,9 @@ public class HomeActivity extends Activity {
                     android.animation.PropertyValuesHolder.ofFloat(View.TRANSLATION_X, x),
                     android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, s),
                     android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, s));
-            slide.setDuration(560);
+            slide.setDuration(400); // 200 ms on screen: quick enough to keep up with the remote
             ObjectAnimator fade = ObjectAnimator.ofFloat(c, View.ALPHA, a);
-            fade.setDuration(a < c.getAlpha() ? 220 : 320);
+            fade.setDuration(a < c.getAlpha() ? 160 : 240);
             android.animation.AnimatorSet set = new android.animation.AnimatorSet();
             set.playTogether(slide, fade);
             set.setInterpolator(new android.view.animation.DecelerateInterpolator(2.2f));
