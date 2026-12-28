@@ -198,9 +198,23 @@ public class HomeActivity extends Activity {
             if (dir == 0) return;
             View f = a.getCurrentFocus();
             View next = f == null ? null : f.focusSearch(dir);
-            if (next != null) next.requestFocus(dir);
+            if (next != null && next != f) next.requestFocus(dir);
+            else if (f != null) a.nudge(f, dir); // nowhere to go: show the press arrived
         });
         return true;
+    }
+
+    static final int FOCUS_AMBER = 0xFFF5B54A;
+
+    /** A short push of the selection towards the arrow pressed, and back. */
+    private void nudge(View v, int dir) {
+        float d = dp(10);
+        boolean across = dir == View.FOCUS_LEFT || dir == View.FOCUS_RIGHT;
+        float sign = dir == View.FOCUS_LEFT || dir == View.FOCUS_UP ? -1 : 1;
+        final float baseX = v.getTranslationX(), baseY = v.getTranslationY();
+        android.view.ViewPropertyAnimator out = v.animate().setDuration(90);
+        if (across) out.translationX(baseX + sign * d); else out.translationY(baseY + sign * d);
+        out.withEndAction(() -> v.animate().translationX(baseX).translationY(baseY).setDuration(140).start()).start();
     }
 
     /** The cards on Home, in order, for the app row on the phone. */
@@ -1110,6 +1124,9 @@ public class HomeActivity extends Activity {
         pill.setContentDescription(label);
         pill.setOnFocusChangeListener((v, has) -> {
             bg.setColor(has ? barFill : rest);
+            // An amber ring and a little growth, so the selection is plain from across the room.
+            if (has) bg.setStroke(dp(3), FOCUS_AMBER); else bg.setStroke(0, Color.TRANSPARENT);
+            v.animate().scaleX(has ? 1.08f : 1f).scaleY(has ? 1.08f : 1f).setDuration(140).start();
             iv.setColorFilter(has ? pillInk : barInk);
             iv.setAlpha(has || dayLook ? 1f : 0.8f);
             // The Wi-Fi pill keeps its words showing while there is no internet.
@@ -1355,7 +1372,7 @@ public class HomeActivity extends Activity {
         card.setOnFocusChangeListener((v, has) -> {
             boolean isMoving = app.pkg.equals(moving);
             edge.setColor(has ? Color.TRANSPARENT : dim);
-            edge.setStroke(has ? dp(day ? 3 : 2) : Math.max(1, dp(1)), has ? (isMoving ? 0xFFF5B54A : ring) : rim);
+            edge.setStroke(has ? dp(4) : Math.max(1, dp(1)), has ? (isMoving ? FOCUS_AMBER : ring) : rim);
             abtn.setColor(has ? WHITE : 0x66000000);
             abtn.setStroke(Math.max(1, dp(1)), has ? WHITE : 0x40FFFFFF);
             arrowIcon.setColorFilter(has ? DARK_TEXT : WHITE);
