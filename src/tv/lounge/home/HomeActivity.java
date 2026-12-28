@@ -680,7 +680,7 @@ public class HomeActivity extends Activity {
     public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
         int a = e.getActionMasked();
         boolean hover = a == android.view.MotionEvent.ACTION_HOVER_MOVE || a == android.view.MotionEvent.ACTION_HOVER_ENTER;
-        if (!waiting && !ambient && moving == null && e.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER)
+        if (!waiting && built && !ambient && moving == null && e.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER)
                 && (hover || a == android.view.MotionEvent.ACTION_SCROLL)) {
             lastInput = android.os.SystemClock.uptimeMillis();
             boolean on = overCards(e.getRawX(), e.getRawY());

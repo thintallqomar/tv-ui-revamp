@@ -6,7 +6,7 @@ import android.view.WindowManager;
 
 /**
  * The power menu: one press of the Hisense remote's Power button (mapped to F12 in the TV's
- * /vendor/etc/key.xml) asks Standby, Power off or Restart. It is drawn by the accessibility
+ * /atv/etc/key.xml, the file its infrared service reads) asks Standby, Power off or Restart. It is drawn by the accessibility
  * service as an overlay, so an HDMI picture or an app behind it keeps playing.
  * Standby is Android's sleep, as the TV's own Power button does. Power off and Restart go through
  * the input helper (the shell user may do both); they wait a few seconds for it to start.
@@ -25,8 +25,8 @@ final class PowerMenu {
                 .setTitle("Power")
                 .setItems(labels, (dlg, which) -> {
                     if (which == 0) Remote.off();
-                    else if (which == 1) shell("off");
-                    else if (which == 2) shell("restart");
+                    else if (which == 1) shell(s, "off");
+                    else if (which == 2) shell(s, "restart");
                 })
                 .create();
         if (d.getWindow() != null) d.getWindow().setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
@@ -39,12 +39,24 @@ final class PowerMenu {
         }
     }
 
-    private static void shell(String what) {
+    /**
+     * Says at once what is happening, since the helper may take a few seconds. If it fails,
+     * says so: it never does something else instead (sleeping when Restart was chosen).
+     */
+    private static void shell(KeyService s, String what) {
+        boolean off = what.equals("off");
+        say(s, off ? "Powering off…" : "Restarting…");
         new Thread(() -> {
             if (!Helper.power(what, 8000)) {
                 Log.w("Lounge", "power menu: helper not ready for " + what);
-                Remote.off(); // at least put the TV to sleep
+                say(s, off ? "Couldn't power off. Hold the TV's own Power button instead."
+                           : "Couldn't restart. Try again in a moment.");
             }
         }, "lounge-power").start();
+    }
+
+    private static void say(KeyService s, String text) {
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                android.widget.Toast.makeText(s, text, android.widget.Toast.LENGTH_LONG).show());
     }
 }
