@@ -389,6 +389,31 @@ public class KeyService extends AccessibilityService {
     private void startPhotos() {
         PhotoServer.get(this); // the frame can receive photos from start-up, before Home is opened
         Helper.start(this);    // keys, taps and scrolls for every app (its key is a saved file)
+        keepHome();
+    }
+
+    /**
+     * The stock launcher is switched off on this TV (it ran ads and used 56 MB). If Android has
+     * dropped Lounge as Home, as a force-stop does, ask the helper to set it back, so the TV is
+     * never left without a Home. Runs off the main thread: the helper takes a few seconds to start.
+     */
+    // A force-stop can also unbind this service, so this is a best effort, not a guarantee.
+    private void keepHome() {
+        if (isHome(this)) return;
+        new Thread(() -> {
+            for (int attempt = 1; attempt <= 5; attempt++) {
+                boolean ok = Helper.home(60_000);
+                android.util.Log.i("Lounge", "home: Lounge was not Home; set back try " + attempt + ": " + (ok ? "ok" : "failed"));
+                if (ok || isHome(this)) return;
+                try { Thread.sleep(60_000); } catch (InterruptedException e) { return; }
+            }
+        }, "keep-home").start();
+    }
+
+    /** Whether Lounge holds the Home role (resolving HOME is not enough: Settings' fallback answers). */
+    static boolean isHome(Context c) {
+        android.app.role.RoleManager rm = c.getSystemService(android.app.role.RoleManager.class);
+        return rm == null || rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME);
     }
 
     @Override

@@ -69,14 +69,29 @@ final class Helper {
     static boolean wheel(int x, int y, float dx, float dy) { return taken(send("wheel " + x + " " + y + " " + dx + " " + dy)); }
 
     /** The power menu: "off" or "restart". Waits up to waitMs for the helper to start first. */
-    static boolean power(String what, long waitMs) {
+    static boolean power(String what, long waitMs) { return whenReady("power " + what, waitMs); }
+
+    /**
+     * Makes Lounge the TV's Home again. The stock launcher is switched off, so if Android ever
+     * drops Lounge as Home (a force-stop does) there is no other Home to fall back to.
+     */
+    static boolean home(long waitMs) { return send(waitMs, "home", HOME_ANSWER_MS) == DONE; }
+
+    // Setting Home goes through the role service and can take seconds on this 1 GB TV.
+    private static final int HOME_ANSWER_MS = 12_000;
+
+    private static boolean whenReady(String command, long waitMs) { return taken(send(waitMs, command, ANSWER_MS)); }
+
+    private static int send(long waitMs, String command, int answerMs) {
         wanted();
         long end = android.os.SystemClock.elapsedRealtime() + waitMs;
         while (!ready() && android.os.SystemClock.elapsedRealtime() < end) {
-            try { Thread.sleep(200); } catch (InterruptedException e) { return false; }
+            try { Thread.sleep(200); } catch (InterruptedException e) { return NOT_SENT; }
         }
-        return taken(send("power " + what));
+        return send(command, answerMs);
     }
+
+    private static int send(String command) { return send(command, ANSWER_MS); }
 
     private static boolean taken(int r) { return r == DONE || r == UNKNOWN; }
 
@@ -90,7 +105,7 @@ final class Helper {
 
     private static boolean idle() { return android.os.SystemClock.elapsedRealtime() - lastUse > IDLE_MS; }
 
-    private static int send(String command) {
+    private static int send(String command, int answerMs) {
         wanted();
         if (!ready()) return NOT_SENT; // without waiting for the lock
         synchronized (io) {
@@ -103,7 +118,7 @@ final class Helper {
                 return UNKNOWN; // the bytes went out; only the TV's receipt is missing
             }
             try {
-                String answer = line(s, ANSWER_MS);
+                String answer = line(s, answerMs);
                 if (answer == null) { drop("no answer to " + command.split(" ")[0]); return UNKNOWN; }
                 return answer.equals("ok") ? DONE : REFUSED;
             } catch (InterruptedException e) {

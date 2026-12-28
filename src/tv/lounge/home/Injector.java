@@ -19,6 +19,7 @@ import java.lang.reflect.Method;
  *   tap <x> <y>             touch down and up at a point     -> ok | no
  *   wheel <x> <y> <dx> <dy> mouse wheel scroll at a point    -> ok | no
  *   power off | power restart   turn the TV off, or restart it -> ok
+ *   home                    make Lounge the Home app again   -> ok | no
  *   ping                                                     -> pong
  * Anything else answers "bad"; a blank line gets no answer. It prints "ready" first and exits
  * when stdin ends.
@@ -63,6 +64,21 @@ public final class Injector {
                     if (p.length != 2 || !(p[1].equals("off") || p[1].equals("restart"))) return "bad";
                     new ProcessBuilder("svc", "power", p[1].equals("off") ? "shutdown" : "reboot").start();
                     return "ok";
+                case "home": // make Lounge the TV's Home again (the stock launcher is switched off)
+                    if (p.length != 1) return "bad";
+                    try {
+                        Process proc = new ProcessBuilder("cmd", "package", "set-home-activity",
+                                "tv.lounge.home/.HomeActivity").redirectErrorStream(true).start();
+                        try {
+                            // Never longer than Lounge waits for the answer, so the command loop can't stick.
+                            if (!proc.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) return "no";
+                            return proc.exitValue() == 0 ? "ok" : "no";
+                        } finally {
+                            proc.destroy();
+                        }
+                    } catch (java.io.IOException | InterruptedException e) {
+                        return "no";
+                    }
                 default:
                     return "bad";
             }
