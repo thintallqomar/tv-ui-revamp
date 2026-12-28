@@ -363,6 +363,12 @@ public class HomeActivity extends Activity {
     private boolean waiting;
     /** Fresh power-on that went straight back to an input: Home is black until it is shown. */
     private boolean resumingInput;
+    /**
+     * True once this instance has built Home's views. stopWaiting() rebuilds through recreate(),
+     * which runs later: Home pressed during the power-on black screen calls onNewIntent, then
+     * onResume on this same unbuilt instance, which crashed on the missing clock (28 Dec 2026).
+     */
+    private boolean built;
 
     private final BroadcastReceiver unlocked = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { stopWaiting(); }
@@ -492,6 +498,7 @@ public class HomeActivity extends Activity {
         city = prefs.getString("loc_city", "");
         photos = PhotoServer.get(this);
         setContentView(buildScreen());
+        built = true;
         // The screen paints its own backdrop; the window's would be one more full-screen pass.
         getWindow().setBackgroundDrawable(null);
 
@@ -528,7 +535,7 @@ public class HomeActivity extends Activity {
                 }
             }, 1500);
         }
-        if (waiting) return;
+        if (waiting || !built) return;
         resumed = true;
         KeyService.ensureEnabled(this);
         if (daytime() != dayLook) { recreate(); return; } // sun rose or set while away
@@ -578,7 +585,7 @@ public class HomeActivity extends Activity {
         // The input screen has taken over: the label must not sit over the input's picture.
         if (resumingInput && resumeText != null) resumeText.setVisibility(View.GONE);
         hideCodeBanner();
-        if (waiting) return;
+        if (waiting || !built) return;
         resumed = false;
         PhotoServer.listener = null;
         PhotoServer.intervalChanged = null;
@@ -606,7 +613,7 @@ public class HomeActivity extends Activity {
         // Black after a power-on that went back to an input: every way to Home (the remote's
         // Home, Back on the input screen) arrives here, so build Home now.
         if (resumingInput) { resumingInput = false; TvActivity.homeWanted = true; stopWaiting(); return; }
-        if (waiting) return;
+        if (waiting || !built) return;
         if (intent.hasExtra("greeting")) { // testing only, from adb: shown until the next minute
             String said = String.valueOf(intent.getStringExtra("greeting"));
             handler.postDelayed(() -> setHeadline(said), 500); // after onResume has set the real one
@@ -630,7 +637,7 @@ public class HomeActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (waiting) return;
+        if (waiting || !built) return;
         if (ambient) { endAmbient(); return; }
         if (control.getVisibility() == View.VISIBLE) { hideControl(); return; }
         if (appsPanel.getVisibility() == View.VISIBLE) { hideApps(); return; }
@@ -640,7 +647,7 @@ public class HomeActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
-        if (waiting) return super.dispatchKeyEvent(e);
+        if (waiting || !built) return super.dispatchKeyEvent(e);
         lastInput = android.os.SystemClock.uptimeMillis();
         mouseOnCards = false; // the remote is in use now
         if (cardsOpen) closeCardsLater();
