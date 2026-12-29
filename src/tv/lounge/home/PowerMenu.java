@@ -47,7 +47,9 @@ final class PowerMenu {
         boolean off = what.equals("off");
         say(s, off ? "Powering off…" : "Restarting…");
         new Thread(() -> {
+            s.markPower("off"); // the owner's own power-off or restart: the next start stays on
             if (!Helper.power(what, 8000)) {
+                s.markPower("on");
                 Log.w("Lounge", "power menu: helper not ready for " + what);
                 say(s, off ? "Couldn't power off. Hold the TV's own Power button instead."
                            : "Couldn't restart. Try again in a moment.");

@@ -336,7 +336,7 @@ public class KeyService extends AccessibilityService {
     }
 
     /** commit, not apply: standby follows straight after the screen goes off. */
-    private void markPower(String state) {
+    void markPower(String state) {
         try { bootPrefs().edit().putString(POWER_STATE, state).commit(); } catch (RuntimeException ignored) { }
     }
 
@@ -346,6 +346,8 @@ public class KeyService extends AccessibilityService {
         String was;
         try { was = bootPrefs().getString(POWER_STATE, "on"); } catch (RuntimeException e) { was = "on"; }
         markPower("on");
+        // Kept for checking afterwards: the TV's log is too small to still hold this later.
+        try { bootPrefs().edit().putString("last_check", new java.util.Date() + ": started while " + was).commit(); } catch (RuntimeException ignored) { }
         if ("off".equals(was)) { android.util.Log.i("Lounge", "power: started after a power-off or restart, staying on"); return; }
         android.util.Log.i("Lounge", "power: started while " + was + ", so the power came back; standby again unless a key is pressed");
         lastKeyAt = 0; // only presses from now on count, not keys the firmware sends while starting
@@ -367,7 +369,9 @@ public class KeyService extends AccessibilityService {
     private final android.content.BroadcastReceiver shutdown = new android.content.BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             shuttingDown = true; // the input screen stops after this; it must not count as an exit
-            markPower("off"); // a real power-off or restart: the next start is the owner's
+            // Not marked "off" here: when the mains fails, this TV shuts Android down cleanly in
+            // its last moment of power, so a shutdown is not the owner's choice. Only the power
+            // menu's Power off and Restart mark "off" (PowerMenu).
             try {
                 android.content.SharedPreferences p = getSharedPreferences("home", MODE_PRIVATE);
                 int on = p.getInt("input_on", -1);
