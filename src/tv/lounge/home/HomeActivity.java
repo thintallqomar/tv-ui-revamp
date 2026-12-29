@@ -61,7 +61,7 @@ import java.util.Set;
 public class HomeActivity extends Activity {
 
     static final String EXTRA_CONTROL = "control_centre";
-    /** A Hisense remote shortcut (KeyService): "slideshow" (R/G/Y/B) or "phone" (TXT). */
+    /** A Hisense remote shortcut (KeyService): "slideshow" (R/G/Y/B), "phone" (TXT) or "apps" (EPG). */
     static final String EXTRA_SHORTCUT = "shortcut";
 
     /** Runs the shortcut an intent asks for; true if it asked for one. */
@@ -73,6 +73,7 @@ public class HomeActivity extends Activity {
         hideApps();
         if ("slideshow".equals(s)) { if (!ambient) startAmbient(); }
         else if ("phone".equals(s)) { endAmbient(); phoneRemote(); }
+        else if ("apps".equals(s)) { endAmbient(); showApps(); }
         return true;
     }
     static final long SHOW_MS = 10_000;           // photo in the slideshow
@@ -735,9 +736,10 @@ public class HomeActivity extends Activity {
             }
             return true;
         }
-        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getKeyCode() == KeyEvent.KEYCODE_MENU
-                && moving == null && control.getVisibility() != View.VISIBLE) {
-            showControl();
+        // Menu opens the TV's own Picture and Sound menu, as it does over an input; the
+        // Assistant button and holding Home open the Control Centre.
+        if (e.getKeyCode() == KeyEvent.KEYCODE_MENU && moving == null && control.getVisibility() != View.VISIBLE) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) openTvMenu();
             return true;
         }
         return super.dispatchKeyEvent(e);
@@ -1786,6 +1788,15 @@ public class HomeActivity extends Activity {
                                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                             } catch (RuntimeException ignored) { }
                         }});
+    }
+
+    /** The TV's Picture and Sound quick menu, drawn by the TV's settings app over Home. */
+    private void openTvMenu() {
+        Intent i = new Intent("com.cvte.intent.action.QUICK_MENU")
+                .setClassName("com.cvte.tv.setting", "com.cvte.tv.setting.quickmenu.QuickMenuService");
+        boolean started;
+        try { started = startService(i) != null; } catch (RuntimeException ex) { started = false; }
+        if (!started) showControl(); // no TV menu on this TV: the Control Centre has the settings
     }
 
     private void showApps() {

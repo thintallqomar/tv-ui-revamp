@@ -60,6 +60,11 @@ public class KeyService extends AccessibilityService {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) later(() -> open(this, true));
             return true;
         }
+        if (code == KeyEvent.KEYCODE_GUIDE) {
+            // The Hisense EPG button: this TV has no channel guide, so it opens the All apps list.
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) later(() -> shortcut(this, "apps"));
+            return true;
+        }
         if (code == KeyEvent.KEYCODE_F12) {
             // The Hisense remote's Power button (key.xml maps it to F12): the power menu.
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) later(() -> PowerMenu.open(this));
@@ -309,10 +314,10 @@ public class KeyService extends AccessibilityService {
      * The Hisense remote's wake code lives in the TV's standby chip only while it has power; after
      * a power cut the chip knows the original remote only, until Android starts and loads it again.
      * So the TV is set (factory menu, General setting, Power mode: Bootup) to start whenever power
-     * comes back, and here, if it had been in standby before the cut, it goes back to standby. Then
-     * the Hisense Power button wakes it.
+     * comes back, and here it goes back to standby, whether it was in standby or on before the cut
+     * (the owner asked for standby after every cut). Then the Hisense Power button wakes it.
      * The state is kept in device storage, readable at power-on before the user is unlocked:
-     *   on      the screen was on (a cut while watching: stay on)
+     *   on      the screen was on: a fresh start means the power came back while watching
      *   asleep  standby, which on this TV is a light sleep: waking from it is not a fresh start,
      *           so a fresh start found in this state means the power came back
      *   off     a real power-off or restart: the next start is the owner's, stay on
@@ -341,8 +346,8 @@ public class KeyService extends AccessibilityService {
         String was;
         try { was = bootPrefs().getString(POWER_STATE, "on"); } catch (RuntimeException e) { was = "on"; }
         markPower("on");
-        if (!"asleep".equals(was)) return;
-        android.util.Log.i("Lounge", "power: started while in standby, so the power came back; standby again unless a key is pressed");
+        if ("off".equals(was)) { android.util.Log.i("Lounge", "power: started after a power-off or restart, staying on"); return; }
+        android.util.Log.i("Lounge", "power: started while " + was + ", so the power came back; standby again unless a key is pressed");
         lastKeyAt = 0; // only presses from now on count, not keys the firmware sends while starting
         handler.postAtTime(() -> {
             if (lastKeyAt != 0) { android.util.Log.i("Lounge", "power: a key was pressed, staying on"); return; }
