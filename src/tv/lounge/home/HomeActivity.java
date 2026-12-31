@@ -822,7 +822,6 @@ public class HomeActivity extends Activity {
         glow.setBackground(glowShape);
         glow.setVisibility(View.GONE);
         root.addView(glow, new FrameLayout.LayoutParams(-1, -1));
-        glowNow = 0;
         glowTo = 0;
         applyVeil(veilNow);
         root = backdropHolder; // everything from here on sits above the background layer
@@ -934,6 +933,11 @@ public class HomeActivity extends Activity {
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-2, -2);
         mlp.leftMargin = dp(36);
         bottomRow.addView(buildHomeNow(), mlp);
+        // A wider or narrower box on the right (a new address, its check code) re-measures the card;
+        // Android would otherwise keep the card's old width.
+        qrBoxView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol) homeNow.post(homeNow::requestLayout);
+        });
         FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
         wlp.leftMargin = side;
         wlp.bottomMargin = dp(52);
@@ -1063,7 +1067,7 @@ public class HomeActivity extends Activity {
         lockSky.setText(Weather.describe(r.code) + ", high " + r.high + "° low " + r.low + "°");
     }
 
-    // ---- Now playing (any app that plays music or video in the background, like Spotify)
+    // ---- Now playing (music apps and Apple TV only, see showsOnHome)
 
     private android.media.session.MediaSessionManager sessions;
     private android.media.session.MediaController player;
@@ -1097,27 +1101,37 @@ public class HomeActivity extends Activity {
         player = null;
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(nowRecheck);
+        handler.removeCallbacks(hideLater);
+        hidePending = false;
     }
 
-    /** Follows the app that is playing; if none is, the most recent one that is paused. */
+    /**
+     * Follows the music app or Apple TV that is playing (or about to: buffering, skipping); if none
+     * is, the most recent one that is paused; if none is, any of them, so that its start is heard.
+     */
     private void pickPlayer(List<android.media.session.MediaController> list) {
         if (list == null && sessions != null) {
             try { list = sessions.getActiveSessions(new ComponentName(this, MediaListener.class)); }
             catch (RuntimeException e) { list = null; }
         }
-        android.media.session.MediaController best = null;
+        android.media.session.MediaController best = null, going = null, paused = null, any = null;
         if (list != null) {
             for (android.media.session.MediaController c : list) {
+                if (!showsOnHome(c.getPackageName())) continue;
                 android.media.session.PlaybackState s = c.getPlaybackState();
                 int st = s == null ? 0 : s.getState();
                 if (st == android.media.session.PlaybackState.STATE_PLAYING) { best = c; break; }
-                if (best == null && st == android.media.session.PlaybackState.STATE_PAUSED) best = c;
+                if (going == null && between(st)) going = c;
+                if (paused == null && st == android.media.session.PlaybackState.STATE_PAUSED) paused = c;
+                if (any == null) any = c;
             }
         }
+        if (best == null) best = going != null ? going : paused != null ? paused : any;
+        boolean same = best != null && player != null && best.getSessionToken().equals(player.getSessionToken());
         if (player != null) player.unregisterCallback(playerChanged);
         player = best;
         if (player != null) player.registerCallback(playerChanged, handler);
-        pausedSince = 0; // read again from the player's own state (showHomeNow)
+        if (!same) pausedSince = 0; // a new player: read again from its own state (showHomeNow)
         showNowPlaying();
     }
 
@@ -1154,9 +1168,30 @@ public class HomeActivity extends Activity {
         showHomeNow(s, m.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION), title, artist, art, a, from);
     }
 
-    /** Between songs (skipping, buffering, connecting): still playing, as far as the cards go. */
+    /**
+     * Only music and Apple TV show what is playing (the owner's choice, 31 December 2026); other
+     * video apps never do. Music: the apps below, and any app Android files as an audio app.
+     */
+    static final String APPLE_TV = "com.apple.atve.androidtv.appletv";
+    static final Set<String> MUSIC_APPS = new HashSet<>(Arrays.asList(
+            "com.spotify.tv.android", "com.spotify.music", "com.google.android.apps.youtube.music",
+            "com.apple.android.music", "deezer.android.tv", "deezer.android.app", "com.aspiro.tidal",
+            "com.amazon.mp3", "com.soundcloud.android", "com.audiomack", "com.afmobi.boomplayer"));
+
+    private boolean showsOnHome(String pkg) {
+        if (APPLE_TV.equals(pkg) || MUSIC_APPS.contains(pkg)) return true;
+        try {
+            return getPackageManager().getApplicationInfo(pkg, 0).category == android.content.pm.ApplicationInfo.CATEGORY_AUDIO;
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Between songs (skipping, buffering, connecting) or winding: still playing, as far as the cards go. */
     private static boolean between(int st) {
         return st == android.media.session.PlaybackState.STATE_BUFFERING
+                || st == android.media.session.PlaybackState.STATE_FAST_FORWARDING
+                || st == android.media.session.PlaybackState.STATE_REWINDING
                 || st == android.media.session.PlaybackState.STATE_CONNECTING
                 || st == android.media.session.PlaybackState.STATE_SKIPPING_TO_NEXT
                 || st == android.media.session.PlaybackState.STATE_SKIPPING_TO_PREVIOUS
@@ -1171,15 +1206,15 @@ public class HomeActivity extends Activity {
     private TextView homeFrom, homeTitle, homeArtist;
     private View homePrev, homePlay, homeNext, homeBar, homeBarFill, glow;
     private GradientDrawable homeGlass, glowShape;
-    private boolean homeShown;
-    private int glowNow, glowTo;
-    private ValueAnimator glowAnim;
+    private boolean homeShown, hidePending;
+    private int glowTo;
     private String tintKey;
     private android.media.session.PlaybackState lastState;
     private long lastDuration, pausedSince;
     /** A paused song keeps its card this long; then Home tidies it away (Play on the remote brings it back). */
     static final long PAUSED_SHOW_MS = 15 * 60_000L;
     private final Runnable nowRecheck = this::showNowPlaying;
+    private final Runnable hideLater = this::hideHomeNow;
     private final Runnable progressTick = new Runnable() {
         @Override public void run() {
             updateProgress();
@@ -1220,12 +1255,20 @@ public class HomeActivity extends Activity {
         homeArt.setBackground(artBg);
         homeArt.setClipToOutline(true);
         homeArtBox.addView(homeArt, new FrameLayout.LayoutParams(-1, -1));
+        // Selected: the amber ring, with a dark one inside it so it shows on any cover, yellow too.
         final GradientDrawable artRing = new GradientDrawable();
         artRing.setCornerRadius(dp(16));
         artRing.setColor(Color.TRANSPARENT);
-        homeArtBox.setForeground(artRing);
+        final GradientDrawable artInner = new GradientDrawable();
+        artInner.setCornerRadius(dp(13));
+        artInner.setColor(Color.TRANSPARENT);
+        android.graphics.drawable.LayerDrawable rings =
+                new android.graphics.drawable.LayerDrawable(new Drawable[]{artRing, artInner});
+        rings.setLayerInset(1, dp(3), dp(3), dp(3), dp(3));
+        homeArtBox.setForeground(rings);
         homeArtBox.setOnFocusChangeListener((v, has) -> {
             artRing.setStroke(has ? dp(3) : 0, has ? FOCUS_AMBER : Color.TRANSPARENT);
+            artInner.setStroke(has ? dp(2) : 0, has ? 0xD9000000 : Color.TRANSPARENT);
             grow(v, has);
         });
         homeArtBox.setOnClickListener(v -> openPlayer());
@@ -1295,12 +1338,16 @@ public class HomeActivity extends Activity {
         return homeNow;
     }
 
-    /** As wide as there is room for beside the weather, up to 400 dp, short of the box on the right. */
+    /**
+     * As wide as there is room for beside the weather, up to 400 dp: short of the box on the right
+     * and of the app cards' column. Never under 310 dp, what the cover and three buttons need.
+     */
     private int homeNowWidth() {
         int left = side + weatherBox.getMeasuredWidth() + dp(36);
         int right = qrBoxView == null || qrBoxView.getVisibility() == View.GONE ? screenW - side
                 : screenW - side - qrBoxView.getMeasuredWidth() - dp(36);
-        return Math.max(dp(280), Math.min(dp(400), right - left));
+        right = Math.min(right, (int) (screenW * 0.55f) - dp(24));
+        return Math.max(dp(310), Math.min(dp(400), right - left));
     }
 
     /** A round button on the music card: a soft disc at rest; filled, with the amber ring, when selected. */
@@ -1350,7 +1397,17 @@ public class HomeActivity extends Activity {
             pausedSince = t > 0 && t <= now ? t : now;
         }
         handler.removeCallbacks(nowRecheck);
-        if (title == null || paused && now - pausedSince >= PAUSED_SHOW_MS) { hideHomeNow(); return; }
+        if (paused && now - pausedSince >= PAUSED_SHOW_MS) { hideHomeNow(); return; }
+        if (title == null) {
+            // Some players stop for a moment, or drop the song's details, between songs: wait a
+            // little before putting the card away, so it does not blink and take the focus with it.
+            handler.removeCallbacks(progressTick);
+            if (!homeShown) hideHomeNow();
+            else if (!hidePending) { hidePending = true; handler.postDelayed(hideLater, 1_500); }
+            return;
+        }
+        hidePending = false;
+        handler.removeCallbacks(hideLater);
         if (paused) handler.postDelayed(nowRecheck, PAUSED_SHOW_MS - (now - pausedSince) + 500);
         lastState = s;
         lastDuration = duration;
@@ -1359,18 +1416,19 @@ public class HomeActivity extends Activity {
         homeArtist.setText(artist == null ? "" : artist);
         homeArtist.setVisibility(TextUtils.isEmpty(artist) ? View.GONE : View.VISIBLE);
         Drawable icon = a == null ? null : a.icon;
-        if (art != null) homeArt.setImageBitmap(art);
-        else homeArt.setImageDrawable(icon == null ? null : copy(icon));
         homeArtBox.setContentDescription("Open " + from);
         playIcon.setImageResource(paused ? R.drawable.ic_play : R.drawable.ic_pause);
         homePlay.setContentDescription(paused ? "Play" : "Pause");
         long actions = s.getActions();
         setUsable(homePrev, (actions & android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0);
         setUsable(homeNext, (actions & android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT) != 0);
-        // The colours change with the song, not with every pause or seek.
+        // The cover and colours change with the song, not with every pause or seek (each new
+        // picture is another upload to the graphics chip).
         String key = from + "|" + title + "|" + (art != null);
         if (!key.equals(tintKey)) {
             tintKey = key;
+            if (art != null) homeArt.setImageBitmap(art);
+            else homeArt.setImageDrawable(icon == null ? null : copy(icon));
             int c = art != null ? artColour(art) : icon != null ? artColour(icon) : 0;
             homeGlass.setColor(glassFor(c));
             setGlow(c == 0 ? 0 : withAlpha(deepShade(c, 0.05), dayLook ? 0.6f : 0.78f));
@@ -1383,6 +1441,7 @@ public class HomeActivity extends Activity {
 
     private void revealHomeNow() {
         homeShown = true;
+        homeNow.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         boolean out = homeNow.getVisibility() == View.VISIBLE; // still fading away: come back from there
         homeNow.animate().cancel();
         if (!out) {
@@ -1396,6 +1455,8 @@ public class HomeActivity extends Activity {
     }
 
     private void hideHomeNow() {
+        hidePending = false;
+        handler.removeCallbacks(hideLater);
         handler.removeCallbacks(progressTick);
         tintKey = null;
         lastState = null;
@@ -1403,6 +1464,8 @@ public class HomeActivity extends Activity {
         if (!homeShown) return;
         homeShown = false;
         if (homeNow.hasFocus()) focusCurrentCard();
+        // While it fades, the remote must not land on it.
+        homeNow.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         homeNow.animate().cancel();
         homeNow.animate().alpha(0f).setDuration(200).withLayer().withEndAction(() -> {
             if (homeShown) return;
@@ -1454,7 +1517,12 @@ public class HomeActivity extends Activity {
             android.media.session.MediaController.TransportControls t = p.getTransportControls();
             if (step < 0) t.skipToPrevious();
             else if (step > 0) t.skipToNext();
-            else if (lastState != null && lastState.getState() != android.media.session.PlaybackState.STATE_PAUSED) t.pause();
+            else if (lastState != null && lastState.getState() != android.media.session.PlaybackState.STATE_PAUSED) {
+                long a = lastState.getActions(); // live radio may offer Stop but no Pause
+                boolean canPause = (a & (android.media.session.PlaybackState.ACTION_PAUSE
+                        | android.media.session.PlaybackState.ACTION_PLAY_PAUSE)) != 0;
+                if (canPause || (a & android.media.session.PlaybackState.ACTION_STOP) == 0) t.pause(); else t.stop();
+            }
             else t.play();
         } catch (RuntimeException ignored) { }
     }
@@ -1477,6 +1545,8 @@ public class HomeActivity extends Activity {
         android.media.session.PlaybackState s = lastState;
         long d = lastDuration;
         if (s == null || d <= 0) { homeBar.setVisibility(View.INVISIBLE); return; }
+        // Out of sight (slideshow, all-apps panel): no redraw; the next tick catches up.
+        if (ambient || appsPanel != null && appsPanel.getVisibility() == View.VISIBLE) return;
         long pos = s.getPosition();
         long at = s.getLastPositionUpdateTime();
         if (s.getState() == android.media.session.PlaybackState.STATE_PLAYING && at > 0) {
@@ -1492,36 +1562,17 @@ public class HomeActivity extends Activity {
         return c == 0 ? 0xD6141416 : withAlpha(mix(deepShade(c, 0.04), 0xFF141416, 0.7f), 0.86f);
     }
 
-    /** Eases the wash behind the card to a new colour; 0 takes it away. */
+    /**
+     * Sets the wash behind the card in one step; 0 takes it away. It lives in the background
+     * layer, so a fade would redraw that whole layer every frame (about 80 ms each on this TV);
+     * one step redraws it once, together with the new song.
+     */
     private void setGlow(int to) {
         if (glowShape == null || to == glowTo) return;
         glowTo = to;
-        if (glowAnim != null) glowAnim.cancel();
-        final int from = glowNow;
-        glow.setVisibility(View.VISIBLE);
-        glowAnim = ValueAnimator.ofFloat(0f, 1f);
-        glowAnim.setDuration(900);
-        glowAnim.addUpdateListener(an -> paintGlow(blendArgb(from, to, (float) an.getAnimatedValue())));
-        glowAnim.addListener(new android.animation.AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(android.animation.Animator an) {
-                if (Color.alpha(glowNow) == 0) glow.setVisibility(View.GONE);
-            }
-        });
-        glowAnim.start();
-    }
-
-    private void paintGlow(int c) {
-        glowNow = c;
-        float a = Color.alpha(c) / 255f;
-        glowShape.setColors(new int[]{c, withAlpha(c, a * 0.45f), withAlpha(c, 0f)});
-    }
-
-    /** From one colour to another, see-through part included. */
-    private static int blendArgb(int a, int b, float t) {
-        return Color.argb(Math.round(Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t),
-                Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * t),
-                Math.round(Color.green(a) + (Color.green(b) - Color.green(a)) * t),
-                Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t));
+        float a = Color.alpha(to) / 255f;
+        glowShape.setColors(new int[]{to, withAlpha(to, a * 0.45f), withAlpha(to, 0f)});
+        glow.setVisibility(a == 0f ? View.GONE : View.VISIBLE);
     }
 
     /**
@@ -2817,7 +2868,7 @@ public class HomeActivity extends Activity {
         ambient = true;
         slide = 0;
         loadSlides(true); // switch to the screensaver album
-        for (View v : new View[]{ui, scrimSide, scrimBottom, scrimTop}) v.animate().alpha(0f).setDuration(600).start();
+        for (View v : new View[]{ui, scrimSide, scrimBottom, scrimTop, glow}) v.animate().alpha(0f).setDuration(600).start();
         updateTime();
         updateLockWeather();
         showNowPlaying();
@@ -2837,7 +2888,7 @@ public class HomeActivity extends Activity {
         showHint.setAlpha(0f);
         lock.animate().cancel();
         lock.animate().alpha(0f).setStartDelay(0).setDuration(250).withEndAction(() -> lock.setVisibility(View.GONE)).start();
-        for (View v : new View[]{ui, scrimSide, scrimBottom, scrimTop}) v.animate().alpha(1f).setDuration(300).start();
+        for (View v : new View[]{ui, scrimSide, scrimBottom, scrimTop, glow}) v.animate().alpha(1f).setDuration(300).start();
         slide = 0;
         loadSlides(true); // back to the wallpaper album
         handler.removeCallbacks(nextSlide);
@@ -2865,10 +2916,18 @@ public class HomeActivity extends Activity {
     private static volatile String homeFp;
     private static volatile boolean homeFpAsked;
 
+    /** Shows or hides the box bottom right; the music card's width depends on it (homeNowWidth). */
+    private void showQrBox(boolean on) {
+        int vis = on ? View.VISIBLE : View.GONE;
+        if (qrBox.getVisibility() == vis) return;
+        qrBox.setVisibility(vis);
+        if (homeNow != null) homeNow.requestLayout();
+    }
+
     private void updateQr() {
         String address = PhotoServer.address();
-        if (address == null) { qrBox.setVisibility(View.GONE); return; }
-        qrBox.setVisibility(View.VISIBLE);
+        if (address == null) { showQrBox(false); return; }
+        showQrBox(true);
         if (resumed) showCodeBanner();
         // The QR code opens the page and no more. The code is not in it, so a visitor who scans it
         // cannot use the TV: the owner types the code, which the TV shows once (showCodeBanner).
@@ -2893,7 +2952,7 @@ public class HomeActivity extends Activity {
             d.setFilterBitmap(false);
             qrImage.setImageDrawable(d);
         } catch (RuntimeException e) {
-            qrBox.setVisibility(View.GONE);
+            showQrBox(false);
         }
     }
 

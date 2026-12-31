@@ -86,8 +86,8 @@ remote**, then **Make a new code**. Every phone is disconnected until it is type
   Hold OK on a card to move or remove it. Each card has one animator
   (`layoutCards`), so fast presses never leave a card half-moved.
   Apps installed later can be added once by package (`ADDED_LATER`; both TV Bro builds). `LABELS` renames a card when two apps share a name.
-- **Now playing:** while an app is playing music, or has paused a song or film
-  (Spotify, Apple TV), a glass card sits beside the current weather, bottom left: the cover,
+- **Now playing:** while a music app or Apple TV is playing, or has paused a song or
+  film, a glass card sits beside the current weather, bottom left: the cover,
   "Now playing on" the app, the song and artist, a thin line for how far it has got,
   and previous, play or pause, next. The hourly forecast steps aside while it shows
   (`fitWeather`). Down from the app cards goes to its play button; left and right move
@@ -98,7 +98,10 @@ remote**, then **Make a new code**. Every phone is disconnected until it is type
   background layer) use a deep shade of it, dark enough (relative luminance 0.05 at
   most) that the white words stay readable; a grey or black cover leaves Home as it
   is. A paused song keeps its card for 15 minutes (`PAUSED_SHOW_MS`), then it is put
-  away until the music plays again. Needs the media listener allowed (`install.ps1`).
+  away until the music plays again. Only music and Apple TV show it (owner's choice,
+  31 December 2026): the apps in `MUSIC_APPS`, any app Android files as an audio app, and
+  `APPLE_TV`; other video apps never do (`showsOnHome`). Needs the media listener
+  allowed (`install.ps1`).
 - **Home button:** opens this screen. Hold it for Control Centre.
 - **Power button** (Hisense remote; `key.xml` maps it to F12): a menu with Standby
   and Restart (`PowerMenu`). There is no Power off: after a full power-off, and after
@@ -238,7 +241,7 @@ Needs the Android tools in `%LOCALAPPDATA%\Android` (JDK 17, SDK platform 34,
 build-tools 34.0.0, platform-tools). No Gradle.
 
     powershell -ExecutionPolicy Bypass -File probe.ps1 -Tv <tv-ip>     # checks the TV fits; changes nothing
-    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 142 -VersionName 5.1.12   # the current build; raise both
+    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 143 -VersionName 5.1.13   # the current build; raise both
     powershell -ExecutionPolicy Bypass -File install.ps1 -Tv <tv-ip>
     powershell -ExecutionPolicy Bypass -File tune.ps1 -Tv <tv-ip>      # keep-alive for Spotify, animations 0.5, compile apps
 
