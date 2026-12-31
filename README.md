@@ -86,7 +86,27 @@ remote**, then **Make a new code**. Every phone is disconnected until it is type
   Hold OK on a card to move or remove it. Each card has one animator
   (`layoutCards`), so fast presses never leave a card half-moved.
   Apps installed later can be added once by package (`ADDED_LATER`; both TV Bro builds). `LABELS` renames a card when two apps share a name.
+- **Now playing:** while an app is playing music, or has paused a song or film
+  (Spotify, Apple TV), a glass card sits beside the current weather, bottom left: the cover,
+  "Now playing on" the app, the song and artist, a thin line for how far it has got,
+  and previous, play or pause, next. The hourly forecast steps aside while it shows
+  (`fitWeather`). Down from the app cards goes to its play button; left and right move
+  along the cover and the three buttons; Up goes back to the cards. OK on the cover
+  opens the app at its own now-playing screen (the session's activity). Previous or
+  next is dimmed and skipped when the app does not offer it. Home takes the cover's
+  colour: the card's glass and a wash rising from the bottom left (`glow`, in the
+  background layer) use a deep shade of it, dark enough (relative luminance 0.05 at
+  most) that the white words stay readable; a grey or black cover leaves Home as it
+  is. A paused song keeps its card for 15 minutes (`PAUSED_SHOW_MS`), then it is put
+  away until the music plays again. Needs the media listener allowed (`install.ps1`).
 - **Home button:** opens this screen. Hold it for Control Centre.
+- **Power button** (Hisense remote; `key.xml` maps it to F12): a menu with Standby
+  and Restart (`PowerMenu`). There is no Power off: after a full power-off, and after
+  a power cut, the TV's start-up firmware ignores the Hisense remote (tested 31
+  December 2026), so Standby is the off it can wake from. With the factory menu's
+  Power Mode on On, the TV starts by itself when the power comes back, and Lounge puts
+  it back into standby 3 seconds later, unless a key was pressed, the start came from
+  the menu's Restart, or the power mode reads anything but On (`KeyService`).
 - **Sources button** (`KEYCODE_KEY_SOURCE`, and `KEYCODE_TV_INPUT`): opens this
   app's input list (HDMI, AV, aerial). Inputs play full screen in a see-through
   screen; Back returns to Android and Home.
@@ -182,7 +202,9 @@ remote**, then **Make a new code**. Every phone is disconnected until it is type
   flash, no slide). They now sit in one hardware layer (redrawn only when the
   photo or veil changes), each card is a hardware layer while it slides, the
   window background is off, and the photo's slow zoom (`DRIFT`) is off. About
-  48 ms a frame now; measure with `dumpsys gfxinfo tv.lounge.home`.
+  48 ms a frame now; measure with `dumpsys gfxinfo tv.lounge.home`. The now-playing
+  wash is in that layer too, so it costs nothing while the cards move; the card's
+  progress line moves by scaling only, about one 25 ms frame a second while music plays.
 - `ADB` key events (`input keyevent HOME`) skip accessibility services, so they
   go to the firmware. Test with `am start` instead.
 - `MediaListener` is a notification listener. Android shares what is playing
@@ -216,7 +238,7 @@ Needs the Android tools in `%LOCALAPPDATA%\Android` (JDK 17, SDK platform 34,
 build-tools 34.0.0, platform-tools). No Gradle.
 
     powershell -ExecutionPolicy Bypass -File probe.ps1 -Tv <tv-ip>     # checks the TV fits; changes nothing
-    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 74 -VersionName 4.54
+    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 142 -VersionName 5.1.12   # the current build; raise both
     powershell -ExecutionPolicy Bypass -File install.ps1 -Tv <tv-ip>
     powershell -ExecutionPolicy Bypass -File tune.ps1 -Tv <tv-ip>      # keep-alive for Spotify, animations 0.5, compile apps
 
