@@ -302,7 +302,7 @@ public class KeyService extends AccessibilityService {
     };
 
     private final android.content.BroadcastReceiver screenOn = new android.content.BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { markPower("on"); startWatch(20_000); }
+        @Override public void onReceive(Context c, Intent i) { markPower("on"); startWatch(20_000); savePowerMode(c); }
     };
 
     private final android.content.BroadcastReceiver screenOff = new android.content.BroadcastReceiver() {
@@ -311,16 +311,24 @@ public class KeyService extends AccessibilityService {
 
     // ------------------------------------------------------------------ power cuts
     /*
-     * The Hisense remote's wake code lives in the TV's standby chip only while it has power; after
-     * a power cut the chip knows the original remote only, until Android starts and loads it again.
-     * So the TV is set (factory menu, General setting, Power mode: Bootup) to start whenever power
-     * comes back, and here it goes back to standby, whether it was in standby or on before the cut
-     * (the owner asked for standby after every cut). Then the Hisense Power button wakes it.
+     * After a power cut (and after a full power-off) the TV's start-up firmware ignores the
+     * Hisense remote; only the original remote and the TV's button can start it. Tested 31 Dec
+     * 2026: not even with the Hisense code first in the wake list the TV's IR service saves in
+     * flash (deviceinfo, from the KEY_POWER lines of key.xml). Changing that firmware could leave
+     * the TV unable to start, so it is left alone.
+     * So the TV is set (factory menu, General setting, Power mode: On) to start whenever power
+     * comes back, and here it goes back to standby, whether it was in standby or on before the
+     * cut (the owner asked for standby after every cut). Standby is a light sleep the Hisense
+     * remote wakes from, and the power menu has no Power off for the same reason (PowerMenu).
+     * This happens only while Power mode is On, read from the board's library. With Standby the
+     * TV does not start by itself, so a fresh start is a remote's or the TV button's, and Lounge
+     * leaves the TV on. With Last it starts by itself only if it was on before the cut, which is
+     * what Last is for: it stays on.
      * The state is kept in device storage, readable at power-on before the user is unlocked:
      *   on      the screen was on: a fresh start means the power came back while watching
      *   asleep  standby, which on this TV is a light sleep: waking from it is not a fresh start,
      *           so a fresh start found in this state means the power came back
-     *   off     a real power-off or restart: the next start is the owner's, stay on
+     *   off     a Restart from the power menu: the next start is the owner's, stay on
      */
     static final String POWER_STATE = "power_state";
     // From this service starting, which is after Android has started: the IR service (a vendor
@@ -340,22 +348,91 @@ public class KeyService extends AccessibilityService {
         try { bootPrefs().edit().putString(POWER_STATE, state).commit(); } catch (RuntimeException ignored) { }
     }
 
+    // How long to wait for the board's library to say which Power mode is set.
+    static final long POWER_MODE_WAIT_MS = 15_000;
+    // The factory Power mode last read from the board's library (TvInputs.powerMode).
+    static final String POWER_MODE = "power_mode";
+
     private void checkPowerCut() {
         if (powerChecked) return;
         powerChecked = true;
-        String was;
-        try { was = bootPrefs().getString(POWER_STATE, "on"); } catch (RuntimeException e) { was = "on"; }
+        String read;
+        try { read = bootPrefs().getString(POWER_STATE, "on"); } catch (RuntimeException e) { read = "on"; }
+        final String was = read;
         markPower("on");
-        // Kept for checking afterwards: the TV's log is too small to still hold this later.
-        try { bootPrefs().edit().putString("last_check", new java.util.Date() + ": started while " + was).commit(); } catch (RuntimeException ignored) { }
-        if ("off".equals(was)) { android.util.Log.i("Lounge", "power: started after a power-off or restart, staying on"); return; }
-        android.util.Log.i("Lounge", "power: started while " + was + ", so the power came back; standby again unless a key is pressed");
+        if ("off".equals(was)) { notePower(was, "stayed on: started after a Restart"); return; }
         lastKeyAt = 0; // only presses from now on count, not keys the firmware sends while starting
-        handler.postAtTime(() -> {
-            if (lastKeyAt != 0) { android.util.Log.i("Lounge", "power: a key was pressed, staying on"); return; }
-            boolean ok = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN); // the Standby of the power menu
-            android.util.Log.i("Lounge", "power: back to standby after the power came back: " + (ok ? "ok" : "failed"));
-        }, POWER_CUT, SystemClock.uptimeMillis() + BACK_TO_SLEEP_MS);
+        // Only with Power mode On does Lounge put it back to standby (see above), so ask for it.
+        TvInputs.connect(getApplication(), () -> { });
+        long start = SystemClock.uptimeMillis();
+        handler.postAtTime(() -> decideAfterStart(was, start), POWER_CUT, start + BACK_TO_SLEEP_MS);
+    }
+
+    private void decideAfterStart(String was, long start) {
+        if (lastKeyAt != 0) { notePower(was, "stayed on: a key was pressed"); return; }
+        if (!TvInputs.powerModeReady() && SystemClock.uptimeMillis() - start < POWER_MODE_WAIT_MS) {
+            // Asked again: a first try made before the unlock may never answer. TvInputs makes a
+            // new try only when the last one is 5 s old, so this is not a request every 500 ms.
+            TvInputs.connect(getApplication(), () -> { });
+            handler.postAtTime(() -> decideAfterStart(was, start), POWER_CUT, SystemClock.uptimeMillis() + 500);
+            return;
+        }
+        new Thread(() -> {
+            String saved = null;
+            try { saved = bootPrefs().getString(POWER_MODE, null); } catch (RuntimeException ignored) { }
+            String read = TvInputs.powerMode();
+            // Not saved here: so early, the library may still give its default (On). savePowerMode
+            // saves it once the TV has been up a minute. Putting the TV to standby when the owner
+            // just woke it is the worst mistake, so a live answer that differs from the saved one
+            // keeps the TV on.
+            String mode = read == null ? saved
+                    : saved == null || saved.equals(read) ? read
+                    : "AC_POWER_MODE_UNSURE";
+            String how = (read == null ? "saved " : "") + "power mode " + (mode != null && mode.endsWith("UNSURE") ? read + " but saved " + saved : mode)
+                    + " (" + (SystemClock.uptimeMillis() - start) + " ms)";
+            handler.postAtTime(() -> {
+                if (running != KeyService.this) return; // the service stopped meanwhile
+                if (lastKeyAt != 0) { notePower(was, "stayed on: a key was pressed"); return; }
+                // A late answer must not put the TV to standby under someone already watching.
+                if (SystemClock.uptimeMillis() - start > POWER_MODE_WAIT_MS + 5_000) { notePower(was, "stayed on: " + how + ", decided too late"); return; }
+                if (mode != null && !mode.endsWith("BOOTUP")) {
+                    notePower(was, "stayed on: " + how + ", so a remote or the TV's button started it");
+                    return;
+                }
+                // On, or never read (the TV has been on On since this was added): the power came
+                // back. Back to standby, the power menu's Standby.
+                boolean ok = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+                notePower(was, "back to standby, " + how + ": " + (ok ? "ok" : "failed"));
+            }, POWER_CUT, SystemClock.uptimeMillis());
+        }, "lounge-power-mode").start();
+    }
+
+    private static volatile long modeSavedAt;
+
+    /**
+     * Saves the factory Power mode for the next start, so a change made in the factory menu is
+     * known even if the board's library is slow to answer then. Called when the screen comes on
+     * and when Home shows (the factory menu is opened from Home). At most every 5 s, and not in
+     * the first minute after power-on, when the library may still give its default.
+     */
+    static void savePowerMode(Context c) {
+        if (!TvInputs.powerModeReady() || SystemClock.elapsedRealtime() < 60_000) return;
+        long now = SystemClock.uptimeMillis();
+        if (modeSavedAt != 0 && now - modeSavedAt < 5_000) return;
+        modeSavedAt = now;
+        Context store = c.getApplicationContext().createDeviceProtectedStorageContext();
+        new Thread(() -> {
+            String mode = TvInputs.powerMode();
+            if (mode == null) return;
+            try { store.getSharedPreferences("boot", MODE_PRIVATE).edit().putString(POWER_MODE, mode).apply(); } catch (RuntimeException ignored) { }
+        }, "lounge-power-mode-save").start();
+    }
+
+    /** Logs the start-up decision and keeps it: the TV's log is too small to still hold it later. */
+    private void notePower(String was, String what) {
+        String line = new java.util.Date() + ": started while " + was + "; " + what;
+        android.util.Log.i("Lounge", "power: " + line);
+        try { bootPrefs().edit().putString("last_check", line).commit(); } catch (RuntimeException ignored) { }
     }
 
     private static final Object POWER_CUT = new Object(); // the token of the step above
@@ -371,7 +448,7 @@ public class KeyService extends AccessibilityService {
             shuttingDown = true; // the input screen stops after this; it must not count as an exit
             // Not marked "off" here: when the mains fails, this TV shuts Android down cleanly in
             // its last moment of power, so a shutdown is not the owner's choice. Only the power
-            // menu's Power off and Restart mark "off" (PowerMenu).
+            // menu's Restart marks "off" (PowerMenu).
             try {
                 android.content.SharedPreferences p = getSharedPreferences("home", MODE_PRIVATE);
                 int on = p.getInt("input_on", -1);

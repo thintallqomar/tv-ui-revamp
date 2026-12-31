@@ -31,6 +31,7 @@ final class TvInputs {
 
     private static volatile Application app;
     private static volatile Object manager;   // the connected TvApi manager, once it has answered
+    private static volatile Object aging;     // ITVApiSystemAgingAidl: the factory Power mode
     private static Object callback;           // strong reference to the connect listener
     private static long connectingAt;
 
@@ -46,7 +47,7 @@ final class TvInputs {
 
     private static synchronized void connectOnMain(Application app, Runnable whenReady) {
         TvInputs.app = app;
-        if (api == null && manager != null) onConnected(manager); // connected earlier, input part was not ready
+        if ((api == null || aging == null) && manager != null) onConnected(manager); // connected earlier, a part was not ready
         if (api != null) { main.post(whenReady); return; }
         waiting.add(whenReady);
         // A connection that never answered (its callback lost) must not block every later request.
@@ -88,6 +89,9 @@ final class TvInputs {
             android.util.Log.w("Lounge", "tv inputs: no input part: " + t);
             api = null;
         }
+        // Fetched here, on the main thread like the input part; only its calls run elsewhere.
+        try { aging = mgr.getClass().getMethod("getTVApiSystemAging").invoke(mgr); } catch (Throwable t) { aging = null; }
+        try { if (app != null) KeyService.savePowerMode(app); } catch (Throwable ignored) { } // read by the power-cut check at the next start
         android.util.Log.i("Lounge", "tv inputs: connected, " + (api != null ? "ready" : "not ready"));
         List<Runnable> run;
         synchronized (TvInputs.class) {
@@ -134,6 +138,31 @@ final class TvInputs {
             in.category = cat == null ? "" : String.valueOf(cat);
             return in;
         } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Whether the board's library has answered (its manager is known). */
+    static boolean connected() { return manager != null; }
+
+    /** Whether the factory Power mode can be read (powerMode). */
+    static boolean powerModeReady() { return aging != null; }
+
+    /**
+     * The factory menu's Power mode (General setting): what the TV does when mains power comes
+     * back. "AC_POWER_MODE_BOOTUP" (On: it starts), "AC_POWER_MODE_STANDBY" (it stays in
+     * standby) or "AC_POWER_MODE_MEMORY" (Last: as it was); null if unknown. Call off the main thread.
+     */
+    static String powerMode() {
+        Object a = aging;
+        if (a == null) return null;
+        try {
+            Object mode = call(a, "eventSystemAgingGetPowerMode");
+            if (mode == null) return null;
+            // Any other answer is passed on as it is: it is not "BOOTUP", so the TV stays on.
+            return mode instanceof Enum ? ((Enum<?>) mode).name() : String.valueOf(mode);
+        } catch (Throwable t) {
+            android.util.Log.w("Lounge", "tv: power mode unknown: " + t);
             return null;
         }
     }

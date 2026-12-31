@@ -6,10 +6,13 @@ import android.view.WindowManager;
 
 /**
  * The power menu: one press of the Hisense remote's Power button (mapped to F12 in the TV's
- * /atv/etc/key.xml, the file its infrared service reads) asks Standby, Power off or Restart. It is drawn by the accessibility
+ * /atv/etc/key.xml, the file its infrared service reads) asks Standby or Restart. It is drawn by the accessibility
  * service as an overlay, so an HDMI picture or an app behind it keeps playing.
- * Standby is Android's sleep, as the TV's own Power button does. Power off and Restart go through
- * the input helper (the shell user may do both); they wait a few seconds for it to start.
+ * Standby is Android's sleep, as the TV's own Power button does. Restart goes through the input
+ * helper (the shell user may restart); it waits a few seconds for the helper to start.
+ * There is no Power off (removed 31 Dec 2026): from a full power-off, and after a power cut, the
+ * TV's start-up firmware ignores the Hisense remote. Standby is the off the Hisense remote can
+ * wake from, and after a cut Lounge puts the TV back into it (KeyService, power cuts).
  */
 final class PowerMenu {
 
@@ -20,13 +23,12 @@ final class PowerMenu {
     static void open(KeyService s) {
         if (showing != null && showing.isShowing()) { showing.dismiss(); return; } // Power again closes it
         Helper.wanted(); // start the helper now, while the choice is being made
-        String[] labels = {"Standby", "Power off", "Restart", "Cancel"};
+        String[] labels = {"Standby", "Restart", "Cancel"};
         AlertDialog d = new AlertDialog.Builder(s, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Power")
                 .setItems(labels, (dlg, which) -> {
                     if (which == 0) Remote.off();
-                    else if (which == 1) shell(s, "off");
-                    else if (which == 2) shell(s, "restart");
+                    else if (which == 1) restart(s);
                 })
                 .create();
         if (d.getWindow() != null) d.getWindow().setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
@@ -43,16 +45,14 @@ final class PowerMenu {
      * Says at once what is happening, since the helper may take a few seconds. If it fails,
      * says so: it never does something else instead (sleeping when Restart was chosen).
      */
-    private static void shell(KeyService s, String what) {
-        boolean off = what.equals("off");
-        say(s, off ? "Powering off…" : "Restarting…");
+    private static void restart(KeyService s) {
+        say(s, "Restarting…");
         new Thread(() -> {
-            s.markPower("off"); // the owner's own power-off or restart: the next start stays on
-            if (!Helper.power(what, 8000)) {
+            s.markPower("off"); // the owner's own restart: the next start stays on
+            if (!Helper.power("restart", 8000)) {
                 s.markPower("on");
-                Log.w("Lounge", "power menu: helper not ready for " + what);
-                say(s, off ? "Couldn't power off. Hold the TV's own Power button instead."
-                           : "Couldn't restart. Try again in a moment.");
+                Log.w("Lounge", "power menu: helper not ready for restart");
+                say(s, "Couldn't restart. Try again in a moment.");
             }
         }, "lounge-power").start();
     }
