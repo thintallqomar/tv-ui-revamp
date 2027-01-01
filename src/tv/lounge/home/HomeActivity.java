@@ -655,6 +655,7 @@ public class HomeActivity extends Activity {
         hideCodeBanner();
         if (waiting || !built) return;
         resumed = false;
+        stopConfetti();
         PhotoServer.listener = null;
         PhotoServer.intervalChanged = null;
         PhotoServer.lookChanged = null;
@@ -686,6 +687,13 @@ public class HomeActivity extends Activity {
         if (intent.hasExtra("greeting")) { // testing only, from adb: shown until the next minute
             String said = String.valueOf(intent.getStringExtra("greeting"));
             handler.postDelayed(() -> setHeadline(said), 500); // after onResume has set the real one
+            return;
+        }
+        if (intent.hasExtra("date")) { // testing only, from adb
+            String[] p = String.valueOf(intent.getStringExtra("date")).split("-");
+            testDay = p.length == 3 ? new int[]{Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2])} : null;
+            partyDay = -1;
+            updateTime(); // onResume, just after, starts the confetti
             return;
         }
         if (intent.hasExtra("photo")) { stepSlide(1); return; } // testing only, from adb: the next photo
@@ -778,6 +786,8 @@ public class HomeActivity extends Activity {
         screenW = getResources().getDisplayMetrics().widthPixels;
         screenH = getResources().getDisplayMetrics().heightPixels;
         side = dp(72);
+        backdrop.screenW = screenW;
+        backdrop.screenH = screenH;
 
         FrameLayout root = new FrameLayout(this);
         // The backdrop, photos and veils live in one hardware layer. This TV's graphics chip
@@ -1067,7 +1077,7 @@ public class HomeActivity extends Activity {
         lockSky.setText(Weather.describe(r.code) + ", high " + r.high + "° low " + r.low + "°");
     }
 
-    // ---- Now playing (music apps and Apple TV only, see showsOnHome)
+    // ---- Now playing (music apps and Apple TV only, see MediaListener.showsOnHome)
 
     private android.media.session.MediaSessionManager sessions;
     private android.media.session.MediaController player;
@@ -1117,7 +1127,7 @@ public class HomeActivity extends Activity {
         android.media.session.MediaController best = null, going = null, paused = null, any = null;
         if (list != null) {
             for (android.media.session.MediaController c : list) {
-                if (!showsOnHome(c.getPackageName())) continue;
+                if (!MediaListener.showsOnHome(this, c.getPackageName())) continue;
                 android.media.session.PlaybackState s = c.getPlaybackState();
                 int st = s == null ? 0 : s.getState();
                 if (st == android.media.session.PlaybackState.STATE_PLAYING) { best = c; break; }
@@ -1161,6 +1171,7 @@ public class HomeActivity extends Activity {
         nowTitle.setText(title);
         nowArtist.setText(artist == null ? "" : artist);
         nowArtist.setVisibility(TextUtils.isEmpty(artist) ? View.GONE : View.VISIBLE);
+        art = cover(from + "|" + title, art); // shrunk with care, once per song
         if (art != null) nowArt.setImageBitmap(art);
         else if (a != null) nowArt.setImageDrawable(copy(a.icon));
         else nowArt.setImageDrawable(null);
@@ -1168,24 +1179,7 @@ public class HomeActivity extends Activity {
         showHomeNow(s, m.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION), title, artist, art, a, from);
     }
 
-    /**
-     * Only music and Apple TV show what is playing (the owner's choice, 31 December 2026); other
-     * video apps never do. Music: the apps below, and any app Android files as an audio app.
-     */
-    static final String APPLE_TV = "com.apple.atve.androidtv.appletv";
-    static final Set<String> MUSIC_APPS = new HashSet<>(Arrays.asList(
-            "com.spotify.tv.android", "com.spotify.music", "com.google.android.apps.youtube.music",
-            "com.apple.android.music", "deezer.android.tv", "deezer.android.app", "com.aspiro.tidal",
-            "com.amazon.mp3", "com.soundcloud.android", "com.audiomack", "com.afmobi.boomplayer"));
-
-    private boolean showsOnHome(String pkg) {
-        if (APPLE_TV.equals(pkg) || MUSIC_APPS.contains(pkg)) return true;
-        try {
-            return getPackageManager().getApplicationInfo(pkg, 0).category == android.content.pm.ApplicationInfo.CATEGORY_AUDIO;
-        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
-            return false;
-        }
-    }
+    // Which apps show here: MediaListener.showsOnHome (music apps and Apple TV only).
 
     /** Between songs (skipping, buffering, connecting) or winding: still playing, as far as the cards go. */
     private static boolean between(int st) {
@@ -1206,6 +1200,11 @@ public class HomeActivity extends Activity {
     private TextView homeFrom, homeTitle, homeArtist;
     private View homePrev, homePlay, homeNext, homeBar, homeBarFill, glow;
     private GradientDrawable homeGlass, glowShape;
+    private Glass homeFrost; // the music card's glass by day
+    /** Colours on a glass card that follow its glass by day: 0 light glass (dark words), 1 dark (white words), between while it changes. */
+    private interface Inked { void ink(float dark); }
+    private Inked homeInk; // the music card's words, line and buttons, by day
+    private final List<Inked> homeKeys = new ArrayList<>(); // its three buttons
     private boolean homeShown, hidePending;
     private int glowTo;
     private String tintKey;
@@ -1227,22 +1226,45 @@ public class HomeActivity extends Activity {
      * for how far it has got, and previous, play or pause, next. Down from the apps reaches it.
      */
     private View buildHomeNow() {
+        homeKeys.clear();
         final int ink = dayLook ? DAY_INK : WHITE;
+        // The cover sits the same gap in from the glass's top, left and bottom edges, and its
+        // corners curve round the same centres as the glass's: its radius is the glass's less the gap.
+        final int gap = 14, round = 26, coverRound = round - gap;
         homeNow = new LinearLayout(this) {
             @Override protected void onMeasure(int w, int h) {
-                super.onMeasure(View.MeasureSpec.makeMeasureSpec(homeNowWidth(), View.MeasureSpec.EXACTLY), h);
+                int wide = View.MeasureSpec.makeMeasureSpec(homeNowWidth(), View.MeasureSpec.EXACTLY);
+                super.onMeasure(wide, h);
+                // The cover is square and as tall as the words beside it (they set the card's
+                // height), so it reaches the gap above and below as well as on its left.
+                int tall = getChildAt(1).getMeasuredHeight();
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) homeArtBox.getLayoutParams();
+                if (tall > 0 && lp.height != tall) {
+                    lp.width = tall;
+                    lp.height = tall;
+                    super.onMeasure(wide, h);
+                    coverSizeIs(tall);
+                }
             }
         };
         homeNow.setOrientation(LinearLayout.HORIZONTAL);
         homeNow.setGravity(Gravity.CENTER_VERTICAL);
-        homeNow.setPadding(dp(14), dp(14), dp(18), dp(14));
+        homeNow.setPadding(dp(gap), dp(gap), dp(18), dp(gap));
         homeNow.setClipChildren(false);
         homeNow.setClipToPadding(false);
         homeGlass = new GradientDrawable();
-        homeGlass.setCornerRadius(dp(26));
+        homeGlass.setCornerRadius(dp(round));
         homeGlass.setColor(glassFor(0));
         homeGlass.setStroke(Math.max(1, dp(1)), dayLook ? 0x1F000000 : 0x2EFFFFFF);
-        homeNow.setBackground(homeGlass);
+        if (dayLook) {
+            // By day, frosted glass: the photo behind it, blurred, under a warm milk (Glass).
+            homeFrost = new Glass(homeNow, backdrop, dp(round), 0x1F000000, Math.max(1, dp(1)));
+            homeNow.setBackground(homeFrost);
+            // A layout pass can move the card (the weather beside it changes): line the glass up again.
+            homeNow.getViewTreeObserver().addOnGlobalLayoutListener(this::realignGlass);
+        } else {
+            homeNow.setBackground(homeGlass);
+        }
         homeNow.setVisibility(View.GONE);
 
         homeArtBox = new FrameLayout(this);
@@ -1251,20 +1273,27 @@ public class HomeActivity extends Activity {
         homeArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
         GradientDrawable artBg = new GradientDrawable();
         artBg.setColor(withAlpha(ink, 0.12f));
-        artBg.setCornerRadius(dp(16));
+        artBg.setCornerRadius(dp(coverRound));
         homeArt.setBackground(artBg);
         homeArt.setClipToOutline(true);
         homeArtBox.addView(homeArt, new FrameLayout.LayoutParams(-1, -1));
         // Selected: the amber ring, with a dark one inside it so it shows on any cover, yellow too.
+        // A stroke is drawn along a line half its width in from the edge, so each ring's radius is
+        // the cover's less that line's inset: both curve round the cover's own corner centres.
         final GradientDrawable artRing = new GradientDrawable();
-        artRing.setCornerRadius(dp(16));
+        artRing.setCornerRadius(dp(coverRound) - dp(3) / 2f);
         artRing.setColor(Color.TRANSPARENT);
         final GradientDrawable artInner = new GradientDrawable();
-        artInner.setCornerRadius(dp(13));
+        artInner.setCornerRadius(dp(coverRound) - dp(3) - dp(2) / 2f); // set 3 dp in (below), its line 2 dp wide
         artInner.setColor(Color.TRANSPARENT);
+        // A hairline edge, so a dark cover doesn't melt into the night glass, or a pale one into the day card.
+        GradientDrawable artEdge = new GradientDrawable();
+        artEdge.setCornerRadius(dp(coverRound));
+        artEdge.setColor(Color.TRANSPARENT);
+        artEdge.setStroke(1, dayLook ? 0x1A000000 : 0x29FFFFFF);
         android.graphics.drawable.LayerDrawable rings =
-                new android.graphics.drawable.LayerDrawable(new Drawable[]{artRing, artInner});
-        rings.setLayerInset(1, dp(3), dp(3), dp(3), dp(3));
+                new android.graphics.drawable.LayerDrawable(new Drawable[]{artEdge, artRing, artInner});
+        rings.setLayerInset(2, dp(3), dp(3), dp(3), dp(3));
         homeArtBox.setForeground(rings);
         homeArtBox.setOnFocusChangeListener((v, has) -> {
             artRing.setStroke(has ? dp(3) : 0, has ? FOCUS_AMBER : Color.TRANSPARENT);
@@ -1273,13 +1302,13 @@ public class HomeActivity extends Activity {
         });
         homeArtBox.setOnClickListener(v -> openPlayer());
         homeArtBox.setOnKeyListener(this::onHomeNowKey);
-        homeNow.addView(homeArtBox, new LinearLayout.LayoutParams(dp(104), dp(104)));
+        homeNow.addView(homeArtBox, new LinearLayout.LayoutParams(dp(COVER_GUESS), dp(COVER_GUESS))); // then sized in onMeasure
 
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
         words.setClipChildren(false);
         words.setClipToPadding(false);
-        homeFrom = text(13, withAlpha(ink, 0.66f), 500);
+        homeFrom = text(13, withAlpha(ink, dayLook ? 0.72f : 0.66f), 500); // by day 72%, for 4.5:1 on the glass (GlassTest)
         homeFrom.setSingleLine(true);
         homeFrom.setEllipsize(TextUtils.TruncateAt.END);
         homeTitle = text(21, ink, 600);
@@ -1335,26 +1364,64 @@ public class HomeActivity extends Activity {
         LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, -2, 1f);
         wlp.leftMargin = dp(18);
         homeNow.addView(words, wlp);
+
+        // By day the glass turns dark over a dark photo (Glass): then the words, the line and
+        // the buttons turn white, as on the night card, the faint words a little stronger (78%,
+        // GlassTest). They cross-fade with the photo (inkGlass).
+        if (dayLook) homeInk = new Inked() {
+            float was;
+            @Override public void ink(float d) {
+                if (d == was) return;
+                was = d;
+                homeFrom.setTextColor(GlassMath.blend(withAlpha(DAY_INK, 0.72f), withAlpha(WHITE, 0.78f), d));
+                homeTitle.setTextColor(GlassMath.blend(DAY_INK, WHITE, d));
+                homeArtist.setTextColor(GlassMath.blend(withAlpha(DAY_INK, 0.74f), withAlpha(WHITE, 0.82f), d));
+                track.setColor(GlassMath.blend(withAlpha(DAY_INK, 0.2f), withAlpha(WHITE, 0.2f), d));
+                fill.setColor(GlassMath.blend(withAlpha(DAY_INK, 0.9f), withAlpha(WHITE, 0.9f), d));
+                artEdge.setStroke(1, GlassMath.blend(0x1A000000, 0x29FFFFFF, d));
+                for (Inked k : homeKeys) k.ink(d);
+            }
+        };
         return homeNow;
     }
 
     /**
      * As wide as there is room for beside the weather, up to 400 dp: short of the box on the right
-     * and of the app cards' column. Never under 310 dp, what the cover and three buttons need.
+     * and of the app cards' column. Never under 340 dp, what the full-height cover and three
+     * buttons need.
      */
     private int homeNowWidth() {
         int left = side + weatherBox.getMeasuredWidth() + dp(36);
         int right = qrBoxView == null || qrBoxView.getVisibility() == View.GONE ? screenW - side
                 : screenW - side - qrBoxView.getMeasuredWidth() - dp(36);
         right = Math.min(right, (int) (screenW * 0.55f) - dp(24));
-        return Math.max(dp(310), Math.min(dp(400), right - left));
+        return Math.max(dp(340), Math.min(dp(400), right - left));
+    }
+
+    /** The cover's side before the card is first measured: about the words' height on this TV. */
+    static final int COVER_GUESS = 140;
+    /** The cover's picture size in pixels: its side grown 8% (selected), so it stays sharp then too. */
+    private int coverPx;
+    private final Runnable coverAgain = this::showNowPlaying;
+
+    /** The card measured the cover at side px: when that changes the picture, make it again at the new size. */
+    private void coverSizeIs(int side) {
+        int px = Math.round(side * 1.08f);
+        if (px == coverPx) return;
+        coverPx = px;
+        if (coverSharp != null && coverSharp.getWidth() != px) {
+            handler.removeCallbacks(coverAgain); // two size changes in a row make it once
+            handler.post(coverAgain);
+        }
     }
 
     /** A round button on the music card: a soft disc at rest; filled, with the amber ring, when selected. */
     private View mediaButton(int icon, int size, String label, Runnable action) {
         final int ink = dayLook ? DAY_INK : WHITE;
         final int rest = withAlpha(ink, dayLook ? 0.08f : 0.14f);
-        FrameLayout b = new FrameLayout(this);
+        // Its colours: the disc and icon at rest, then selected. By day they follow the glass (homeInk).
+        final int[] c = {rest, ink, barFill, pillInk};
+        final FrameLayout b = new FrameLayout(this);
         b.setFocusable(true);
         final GradientDrawable disc = new GradientDrawable();
         disc.setShape(GradientDrawable.OVAL);
@@ -1367,10 +1434,20 @@ public class HomeActivity extends Activity {
         b.addView(iv, new FrameLayout.LayoutParams(s, s, Gravity.CENTER));
         b.setContentDescription(label);
         b.setOnFocusChangeListener((v, has) -> {
-            disc.setColor(has ? barFill : rest);
+            disc.setColor(has ? c[2] : c[0]);
             disc.setStroke(has ? dp(3) : 0, has ? FOCUS_AMBER : Color.TRANSPARENT);
-            iv.setColorFilter(has ? pillInk : ink);
+            iv.setColorFilter(has ? c[3] : c[1]);
             grow(v, has);
+        });
+        // On the dark glass: a white disc with a dark icon when selected, as at night.
+        if (dayLook) homeKeys.add(d -> {
+            c[0] = GlassMath.blend(withAlpha(DAY_INK, 0.08f), withAlpha(WHITE, 0.14f), d);
+            c[1] = GlassMath.blend(DAY_INK, WHITE, d);
+            c[2] = GlassMath.blend(DAY_INK, WHITE, d);
+            c[3] = GlassMath.blend(WHITE, DARK_TEXT, d);
+            boolean has = b.isFocused();
+            disc.setColor(has ? c[2] : c[0]);
+            iv.setColorFilter(has ? c[3] : c[1]);
         });
         b.setOnClickListener(v -> action.run());
         b.setOnKeyListener(this::onHomeNowKey);
@@ -1424,19 +1501,41 @@ public class HomeActivity extends Activity {
         setUsable(homeNext, (actions & android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT) != 0);
         // The cover and colours change with the song, not with every pause or seek (each new
         // picture is another upload to the graphics chip).
-        String key = from + "|" + title + "|" + (art != null);
+        String key = from + "|" + title + "|" + (art == null ? "-" : art.getWidth() + "x" + art.getHeight());
         if (!key.equals(tintKey)) {
             tintKey = key;
-            if (art != null) homeArt.setImageBitmap(art);
+            if (art != null) showCover(art);
             else homeArt.setImageDrawable(icon == null ? null : copy(icon));
             int c = art != null ? artColour(art) : icon != null ? artColour(icon) : 0;
             homeGlass.setColor(glassFor(c));
+            if (homeFrost != null) {
+                homeFrost.setTint(c == 0 ? DAY_CARD : mix(c, DAY_CARD, 0.12f),
+                        c == 0 ? DAY_INK : mix(deepShade(c, 0.04), DAY_INK, 0.7f)); // the night glass's tint, on the warm near-black
+                inkGlass(); // the new colours can tip the card from light to dark
+            }
             setGlow(c == 0 ? 0 : withAlpha(deepShade(c, 0.05), dayLook ? 0.6f : 0.78f));
         }
         updateProgress();
         handler.removeCallbacks(progressTick);
         if (st == android.media.session.PlaybackState.STATE_PLAYING && duration > 0) handler.postDelayed(progressTick, 1_000);
         if (!homeShown) revealHomeNow();
+    }
+
+    /** A new song's cover fades in over the last one (a quarter second, the cover's own small area). */
+    private void showCover(Bitmap art) {
+        Drawable next = new android.graphics.drawable.BitmapDrawable(getResources(), art);
+        Drawable was = homeArt.getDrawable();
+        if (was instanceof android.graphics.drawable.TransitionDrawable)
+            was = ((android.graphics.drawable.TransitionDrawable) was).getDrawable(1);
+        if (homeShown && was instanceof android.graphics.drawable.BitmapDrawable) {
+            android.graphics.drawable.TransitionDrawable fade =
+                    new android.graphics.drawable.TransitionDrawable(new Drawable[]{ was, next });
+            fade.setCrossFadeEnabled(true);
+            homeArt.setImageDrawable(fade);
+            fade.startTransition(250);
+        } else {
+            homeArt.setImageDrawable(next);
+        }
     }
 
     private void revealHomeNow() {
@@ -1579,6 +1678,56 @@ public class HomeActivity extends Activity {
      * The artwork's own colour: its pixels sorted by hue into twelve bins, the vivid and bright
      * ones counting most; the fullest bin wins. 0 when it has no real colour (greys, black, white).
      */
+    private String coverKey;
+    private Bitmap coverSharp;
+
+    /**
+     * The song's cover, shrunk once with care (sharpCover) to the size the Home card shows it at,
+     * grown 8% when selected. The same song reuses it: each new picture is another upload to the
+     * graphics chip. The slideshow card shows the same picture a little smaller.
+     */
+    private Bitmap cover(String key, Bitmap art) {
+        if (art == null) return null;
+        int px = coverPx > 0 ? coverPx : Math.round(dp(COVER_GUESS) * 1.08f);
+        key = key + "|" + art.getWidth() + "x" + art.getHeight() + "|" + px;
+        if (!key.equals(coverKey) || coverSharp == null) {
+            coverKey = key;
+            coverSharp = sharpCover(art, px);
+            android.util.Log.i("Lounge", "now playing: cover " + art.getWidth() + "x" + art.getHeight()
+                    + " shown at " + coverSharp.getWidth() + " px");
+        }
+        return coverSharp;
+    }
+
+    /**
+     * art cropped to a square (as CENTER_CROP shows it), then halved step by step, each step
+     * averaging 2x2 pixels, with a last step to px that averages every pixel it covers (Shrink).
+     * Drawn straight into a small box, a big cover is shrunk in one step that skips pixels:
+     * lettering turns jagged and dark areas blocky. A cover smaller than px is grown smoothly.
+     */
+    private static Bitmap sharpCover(Bitmap art, int px) {
+        try {
+            Bitmap b = art.getConfig() == Bitmap.Config.HARDWARE ? art.copy(Bitmap.Config.ARGB_8888, false) : art;
+            int w = b.getWidth(), h = b.getHeight(), side = Math.min(w, h);
+            if (side <= 0) return art;
+            if (w != h) b = Bitmap.createBitmap(b, (w - side) / 2, (h - side) / 2, side, side);
+            while (side >= px * 2) {
+                side /= 2;
+                b = Bitmap.createScaledBitmap(b, side, side, true);
+            }
+            if (side > px) {
+                int[] from = new int[side * side];
+                b.getPixels(from, 0, side, 0, 0, side, side);
+                b = Bitmap.createBitmap(Shrink.area(from, side, side, px, px), px, px, Bitmap.Config.ARGB_8888);
+            } else if (side < px) {
+                b = Bitmap.createScaledBitmap(b, px, px, true);
+            }
+            return b;
+        } catch (RuntimeException e) {
+            return art;
+        }
+    }
+
     private static int artColour(Bitmap art) {
         try {
             Bitmap src = art.getConfig() == Bitmap.Config.HARDWARE ? art.copy(Bitmap.Config.ARGB_8888, false) : art;
@@ -1829,9 +1978,9 @@ public class HomeActivity extends Activity {
 
     /**
      * One app card. The app's own artwork fills the card: its banner runs edge to edge
-     * along the bottom and the top takes the banner's own edge colour, so card and art
-     * read as one picture. Name and line sit on that colour in white or dark, whichever
-     * reads better.
+     * along the bottom and the top takes the banner's own edge colour (by day as glass in
+     * that colour), so card and art read as one picture. Name and line sit on that colour in
+     * white or dark, whichever reads better.
      */
     private View card(App app, int index) {
         int w = dp(CARD_W), h = dp(CARD_H);
@@ -1843,12 +1992,20 @@ public class HomeActivity extends Activity {
         card.setFocusable(true);
         card.setTag(app.pkg);
         final boolean day = dayLook;
-        final GradientDrawable bg = new GradientDrawable();
-        // By day a light card with the app's artwork set into it; at night the card takes
-        // the colour of its artwork's edge, so the two run together.
-        bg.setColor(day ? DAY_CARD : app.edge);
-        bg.setCornerRadius(dp(22));
-        card.setBackground(bg);
+        // Light banners get dark words, dark ones white, by day and night alike.
+        final boolean light = GlassMath.lightBanner(app.edge);
+        // At night the card takes the colour of its artwork's edge, so the two run together.
+        // By day the same colour as glass: the photo behind, blurred, in two tones of it
+        // (Glass.toned; GlassTest checks the words' contrast on every banner colour).
+        if (day) {
+            int[] tone = GlassMath.bannerTones(app.edge);
+            card.setBackground(new Glass(card, backdrop, dp(22), 0, Math.max(1, dp(1))).toned(tone[0], tone[1]));
+        } else {
+            final GradientDrawable bg = new GradientDrawable();
+            bg.setColor(app.edge);
+            bg.setCornerRadius(dp(22));
+            card.setBackground(bg);
+        }
         card.setClipToOutline(true);
         // No shadows: the pile's order comes from translationZ (layoutCards), and on this TV's
         // graphics chip the large soft shadows that Z casts cost a sixth of every frame while
@@ -1858,28 +2015,18 @@ public class HomeActivity extends Activity {
             card.setOutlineSpotShadowColor(Color.TRANSPARENT);
         }
 
-        boolean light = day || luminance(app.edge) > 0.45f;
-        int ink = day ? DAY_INK : light ? DARK_TEXT : WHITE;
+        int ink = light ? (day ? DAY_INK : DARK_TEXT) : WHITE;
 
-        // Artwork first, so the words and button sit over it.
+        // Artwork first, so the words and button sit over it. The banner runs edge to edge
+        // along the bottom in both looks (by day too: owner's choice, 31 December 2026).
+        final LinearLayout words = new LinearLayout(this);
         ImageView img = new ImageView(this);
         if (app.banner != null) {
             img.setImageDrawable(copy(app.banner));
             img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            if (day) {
-                int m = dp(12), iw = w - 2 * m;
-                GradientDrawable round = new GradientDrawable();
-                round.setColor(app.edge);
-                round.setCornerRadius(dp(14));
-                img.setBackground(round);
-                img.setClipToOutline(true);
-                FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(iw, iw * 9 / 16, Gravity.BOTTOM | Gravity.START);
-                blp.leftMargin = m;
-                blp.bottomMargin = m;
-                card.addView(img, blp);
-            } else {
-                card.addView(img, new FrameLayout.LayoutParams(w, w * 9 / 16, Gravity.BOTTOM));
-            }
+            final int bannerH = w * 9 / 16;
+            if (day) card.addView(bannerFade(app.edge, bannerH, words), new FrameLayout.LayoutParams(-1, -1));
+            card.addView(img, new FrameLayout.LayoutParams(w, bannerH, Gravity.BOTTOM));
         } else {
             img.setImageDrawable(copy(app.icon));
             img.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -1889,7 +2036,6 @@ public class HomeActivity extends Activity {
             card.addView(img, ilp);
         }
 
-        LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
         words.setPadding(dp(24), dp(24), dp(24), 0);
         TextView title = text(27, ink, 600);
@@ -1898,7 +2044,8 @@ public class HomeActivity extends Activity {
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setLetterSpacing(-0.015f);
         title.setLineSpacing(0, 0.95f);
-        TextView blurb = text(15, withAlpha(ink, 0.72f), 400);
+        // By day the faint line is 72% dark or 78% white, the strengths GlassTest checks on the glass.
+        TextView blurb = text(15, withAlpha(ink, day && !light ? 0.78f : 0.72f), 400);
         String b = BLURBS.get(app.pkg);
         // Only one card shows at a time, so while moving it says where it has got to.
         blurb.setText(app.pkg.equals(moving) ? "Place " + (index + 1) + " of " + favourites.size() + ". Left or right to move."
@@ -1928,7 +2075,8 @@ public class HomeActivity extends Activity {
 
         // Edge and dimming on top of everything: unselected cards sit back a little.
         final int dim = day ? 0x1F000000 : 0x47000000;
-        final int rim = day ? 0x2E000000 : 0x4DFFFFFF; // clear enough to part two black cards
+        // A light rim, clear enough to part two black cards; by day a dark one on a light card.
+        final int rim = day && light ? 0x2E000000 : 0x4DFFFFFF;
         final int ring = 0xE6FFFFFF;
         final GradientDrawable edge = new GradientDrawable();
         edge.setCornerRadius(dp(22));
@@ -1970,6 +2118,40 @@ public class HomeActivity extends Activity {
         lp.topMargin = dp(ROW_PAD_Y);
         card.setLayoutParams(lp);
         return card;
+    }
+
+    /**
+     * By day, the banner's top-edge colour rising from the banner into the glass, so the two
+     * meet as one tile, as the night card's colour runs into its banner. It fills the gap
+     * between the words and the banner (at most 72 dp), starting 6 dp under the words so they
+     * keep their tested contrast on the glass (GlassTest); faint at first, solid at the banner.
+     */
+    private View bannerFade(final int edge, final int bannerH, final View words) {
+        final View fade = new View(this) {
+            final android.graphics.Paint p = new android.graphics.Paint();
+            int forTop = -1, forBottom = -1;
+
+            @Override protected void onDraw(Canvas c) {
+                int bottom = getHeight() - bannerH;
+                // 72 dp of fade, or at least 12 where the words leave less room; but never up
+                // under the words (a large font scale), where the raw banner colour is untested.
+                int under = words.getBottom() + dp(6);
+                int top = Math.max(Math.min(Math.max(under, bottom - dp(72)), bottom - dp(12)), under);
+                if (top >= bottom) return;
+                if (top != forTop || bottom != forBottom) {
+                    forTop = top;
+                    forBottom = bottom;
+                    int e = edge | 0xFF000000;
+                    p.setShader(new android.graphics.LinearGradient(0, top, 0, bottom,
+                            new int[]{e & 0x00FFFFFF, withAlpha(e, 0.35f), e}, new float[]{0f, 0.55f, 1f},
+                            android.graphics.Shader.TileMode.CLAMP));
+                }
+                c.drawRect(0, top, getWidth(), bottom + 1, p); // one pixel into the banner, so no seam shows
+            }
+        };
+        // Words that grow or shrink (the "Place 2 of 6" line while moving) move the fade's start.
+        words.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> { if (b != ob) fade.invalidate(); });
+        return fade;
     }
 
     /** Whether the cards are spread out to choose from, or stacked in a pile. */
@@ -2036,6 +2218,8 @@ public class HomeActivity extends Activity {
             float a = !before && k <= (cardsOpen ? 3 : under) ? 1f : 0f;
             android.animation.Animator old = cardSlides.remove(c);
             if (old != null) old.cancel();
+            // The glass lines up with where the card will rest: it slides as a picture and lands in place.
+            if (c.getBackground() instanceof Glass) ((Glass) c.getBackground()).rest(x, 0f, s);
             c.setTranslationZ(before ? dp(24) : dp(20) - dp(4) * Math.min(k, 4)); // at once, before anything overlaps
             if (cardsOpen && k > 0 && !before && c.getAlpha() == 0f && c.getTranslationX() < 0) c.setTranslationX(x + step); // comes round from the right
             boolean unseen = c.getAlpha() == 0f && (a == 0f || cardsOpen && k >= 3);
@@ -2071,7 +2255,6 @@ public class HomeActivity extends Activity {
 
     /** Each card's running slide, so a new press can take over from it (see layoutCards). */
     private final Map<View, android.animation.Animator> cardSlides = new HashMap<>();
-
     private void buildCards(String focusPkg) {
         for (android.animation.Animator a : cardSlides.values()) a.cancel();
         cardSlides.clear();
@@ -2328,6 +2511,7 @@ public class HomeActivity extends Activity {
         buildAppsGrid();
         appsPanel.setAlpha(0f);
         appsPanel.setVisibility(View.VISIBLE);
+        stopConfetti(); // its surface lies over everything, menus too
         appsPanel.animate().alpha(1f).setDuration(200).start();
         ui.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         View first = firstFocusable(appsGrid);
@@ -2336,7 +2520,10 @@ public class HomeActivity extends Activity {
 
     private void hideApps() {
         if (appsPanel.getVisibility() != View.VISIBLE) return;
-        appsPanel.animate().alpha(0f).setDuration(160).withEndAction(() -> appsPanel.setVisibility(View.GONE)).start();
+        appsPanel.animate().alpha(0f).setDuration(160).withEndAction(() -> {
+            appsPanel.setVisibility(View.GONE);
+            updateTime(); // a special day's confetti comes back
+        }).start();
         ui.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         appsPill.requestFocus();
     }
@@ -2541,6 +2728,7 @@ public class HomeActivity extends Activity {
         endAmbient();
         updateTime();
         control.setVisibility(View.VISIBLE);
+        stopConfetti();
         control.setTranslationX(dp(400));
         control.animate().translationX(0).setDuration(220).start();
         ui.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
@@ -2551,7 +2739,10 @@ public class HomeActivity extends Activity {
     private void hideControl() {
         if (control.getVisibility() != View.VISIBLE) return;
         control.animate().translationX(dp(400)).setDuration(180)
-                .withEndAction(() -> control.setVisibility(View.GONE)).start();
+                .withEndAction(() -> {
+                    control.setVisibility(View.GONE);
+                    updateTime(); // a special day's confetti comes back
+                }).start();
         appsPanel.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         if (appsPanel.getVisibility() == View.VISIBLE) {
             View f = firstFocusable(appsGrid);
@@ -2627,8 +2818,10 @@ public class HomeActivity extends Activity {
             final android.graphics.Matrix fit = fitMatrix(decoded);
             final Bitmap bmp = day ? sunlit(decoded) : decoded;
             final float[] veilTo = veilFor(bmp, fit); // measured on what is shown
+            final Glass.Frost frost = day ? frostOf(bmp, fit, veilTo) : null;
             runOnUiThread(() -> {
                 if (!ambient) animateVeil(veilTo);
+                if (frost != null) showFrost(frost);
                 Slot in = bgShowingA ? slotB : slotA;
                 Slot out = bgShowingA ? slotA : slotB;
                 bgShowingA = !bgShowingA;
@@ -2666,19 +2859,126 @@ public class HomeActivity extends Activity {
 
     private void applyVeil(float[] v) {
         veilNow = v;
+        int[][] c = veilColors(v);
+        sideVeil.setColors(c[0]);
+        bottomVeil.setColors(c[1]);
+        topVeil.setColors(c[2]);
+    }
+
+    /** The veils' colours at strengths v: the left side, the bottom, the top bar. */
+    private int[][] veilColors(float[] v) {
         if (dayLook) {
             // By day the shade stays behind the words and is gone by three quarters of the
             // way across, so the rest of the photo is shown as it is. The top bar needs none:
             // its buttons are light chips.
-            sideVeil.setColors(new int[]{withAlpha(veil, v[0]), withAlpha(veil, v[0] * 0.8f),
-                    withAlpha(veil, v[0] * 0.45f), withAlpha(veil, v[0] * 0.1f), withAlpha(veil, 0f)});
-            bottomVeil.setColors(new int[]{withAlpha(veil, v[1]), withAlpha(veil, v[1] * 0.7f), withAlpha(veil, 0f)});
-            topVeil.setColors(new int[]{0, 0});
-            return;
+            return new int[][]{
+                    {withAlpha(veil, v[0]), withAlpha(veil, v[0] * 0.8f), withAlpha(veil, v[0] * 0.45f),
+                            withAlpha(veil, v[0] * 0.1f), withAlpha(veil, 0f)},
+                    {withAlpha(veil, v[1]), withAlpha(veil, v[1] * 0.7f), withAlpha(veil, 0f)},
+                    {0, 0}};
         }
-        sideVeil.setColors(new int[]{withAlpha(veil, v[0]), withAlpha(veil, v[0] * 0.72f), withAlpha(veil, v[0] * 0.41f)});
-        bottomVeil.setColors(new int[]{withAlpha(veil, v[1]), withAlpha(veil, v[1] * 0.8f), withAlpha(veil, 0f)});
-        topVeil.setColors(new int[]{withAlpha(veil, v[2]), withAlpha(veil, v[2] * 0.8f), withAlpha(veil, 0f)});
+        return new int[][]{
+                {withAlpha(veil, v[0]), withAlpha(veil, v[0] * 0.72f), withAlpha(veil, v[0] * 0.41f)},
+                {withAlpha(veil, v[1]), withAlpha(veil, v[1] * 0.8f), withAlpha(veil, 0f)},
+                {withAlpha(veil, v[2]), withAlpha(veil, v[2] * 0.8f), withAlpha(veil, 0f)}};
+    }
+
+    // ================================================================== the day glass
+
+    /** The blurred photo every glass card draws from by day (Glass). */
+    private final Glass.Backdrop backdrop = new Glass.Backdrop();
+    private ValueAnimator frostFade;
+
+    /**
+     * What lies behind the cards by day, the photo as shown with its veils, made small and
+     * blurred for the glass (Glass): an eighth of the screen across, then three passes of a box
+     * blur, about 18 dp soft on the screen. Made on the photo's loading thread.
+     */
+    private Glass.Frost frostOf(Bitmap photo, android.graphics.Matrix fit, float[] veilTo) {
+        try {
+            final int W = 480, H = Math.max(2, Math.round(480f * screenH / screenW));
+            Bitmap big = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(big);
+            android.graphics.Matrix m = new android.graphics.Matrix(fit);
+            m.postScale(W / (float) screenW, H / (float) screenH);
+            cv.drawBitmap(photo, m, new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+            int[][] c = veilColors(veilTo); // as applyVeil lays them (no top bar shade by day)
+            GradientDrawable sideV = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, c[0]);
+            sideV.setBounds(0, 0, W, H);
+            sideV.draw(cv);
+            GradientDrawable bottomV = new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, c[1]);
+            bottomV.setBounds(0, H - Math.round(H * 0.55f), W, H);
+            bottomV.draw(cv);
+            int w = W / 2, h = H / 2;
+            Bitmap small = Bitmap.createScaledBitmap(big, w, h, true); // halved: 2x2 averages
+            big.recycle();
+            int[] a = new int[w * h], z = new int[w * h];
+            small.getPixels(a, 0, w, 0, 0, w, h);
+            small.recycle();
+            for (int pass = 0; pass < 3; pass++) {
+                blurLines(a, z, w, h, 3);
+                blurLines(z, a, h, w, 3);
+            }
+            return new Glass.Frost(Bitmap.createBitmap(a, w, h, Bitmap.Config.ARGB_8888));
+        } catch (RuntimeException | OutOfMemoryError e) {
+            android.util.Log.w("Lounge", "glass: no frost for this photo", e);
+            return null;
+        }
+    }
+
+    /** The glass takes the new photo as the photos cross-fade: its frost fades across with them. */
+    private void showFrost(Glass.Frost f) {
+        if (frostFade != null && frostFade.isRunning()) frostFade.end(); // the last change finishes at once
+        backdrop.next = f;
+        backdrop.t = 0f;
+        frostFade = ValueAnimator.ofFloat(0f, 1f);
+        frostFade.setDuration(1200); // as the photos (loadPhoto)
+        frostFade.addUpdateListener(a -> {
+            backdrop.t = (float) a.getAnimatedValue();
+            invalidateGlass();
+        });
+        frostFade.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator a) {
+                if (backdrop.next != null) backdrop.now = backdrop.next;
+                backdrop.next = null;
+                backdrop.t = 0f;
+                invalidateGlass();
+            }
+        });
+        frostFade.start();
+    }
+
+    /** Every glass on Home draws again (a new frost, or a step of its fade), and its words follow it. */
+    private void invalidateGlass() {
+        if (homeNow != null && homeNow.getBackground() instanceof Glass) homeNow.getBackground().invalidateSelf();
+        if (cardsRow != null) for (int i = 0; i < cardsRow.getChildCount(); i++) {
+            View c = cardsRow.getChildAt(i);
+            // A sliding card is a picture in a layer: redrawing it each frame would redraw the
+            // whole layer, banner and all. Its slide's end (LAYER_TYPE_NONE) draws it anew anyway.
+            if (c.getLayerType() != View.LAYER_TYPE_NONE) continue;
+            Drawable d = c.getBackground();
+            if (d instanceof Glass) d.invalidateSelf();
+        }
+        inkGlass();
+    }
+
+    /** After a layout pass: each glass that now stands somewhere else lines up again. */
+    private void realignGlass() {
+        if (homeNow != null && homeNow.getBackground() instanceof Glass) ((Glass) homeNow.getBackground()).realign();
+        if (cardsRow != null) for (int i = 0; i < cardsRow.getChildCount(); i++) {
+            Drawable d = cardsRow.getChildAt(i).getBackground();
+            if (d instanceof Glass) ((Glass) d).realign();
+        }
+        inkGlass();
+    }
+
+    /**
+     * By day the music card's words follow its glass: dark on the light glass, white on the
+     * dark (Glass.darkness), cross-fading as the photos do. (The app cards' words follow their
+     * banners, as at night.)
+     */
+    private void inkGlass() {
+        if (dayLook && homeInk != null && homeFrost != null) homeInk.ink(homeFrost.darkness());
     }
 
     /** Eases the veil to suit the next photo while the photos cross-fade. */
@@ -2884,6 +3184,7 @@ public class HomeActivity extends Activity {
     private void endAmbient() {
         if (!ambient) return;
         ambient = false;
+        updateTime(); // a special day's confetti comes back with Home, not at the next minute
         showHint.animate().cancel();
         showHint.setAlpha(0f);
         lock.animate().cancel();
@@ -2959,18 +3260,24 @@ public class HomeActivity extends Activity {
     // ================================================================== time and weather
 
     private void updateTime() {
-        Date now = new Date();
+        Calendar cal = Calendar.getInstance();
+        if (testDay != null) cal.set(testDay[0], testDay[1] - 1, testDay[2]);
+        Date now = cal.getTime();
         String t = String.valueOf(DateFormat.format(DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm a", now));
         timeText.setText(t);
         controlTime.setText(t);
         timeLabel.setText(city.isEmpty() ? "Local time" : "Local time in " + city);
-        Calendar cal = Calendar.getInstance();
         int hour = cal.get(Calendar.HOUR_OF_DAY);
-        // The birthday and name are set on the phone page and kept on the TV only.
-        String greet = PhotoServer.isBirthday(prefs, cal) ? "Happy birthday"
+        // The birthday and name are set on the phone page and kept on the TV only. A special day
+        // (Holidays, any year) speaks before the time of day, and the birthday before both.
+        boolean birthday = PhotoServer.isBirthday(prefs, cal);
+        Holidays.Day special = birthday ? new Holidays.Day("Happy birthday", Holidays.PARTY)
+                : Holidays.on(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH));
+        String greet = special != null ? special.words
                 : hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
         String said = withName(greet);
         setHeadline(said);
+        celebrate(special == null ? null : special.colours, cal.get(Calendar.DAY_OF_YEAR));
         dateLine.setText(DateFormat.format("EEEE d MMMM", now));
         lockDate.setText(DateFormat.format("EEEE d MMMM", now));
         lockTime.setText(DateFormat.format(DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm", now));
@@ -2980,6 +3287,46 @@ public class HomeActivity extends Activity {
             lockClock.animate().translationX((r.nextFloat() - 0.5f) * dp(24))
                     .translationY((r.nextFloat() - 0.5f) * dp(16)).setDuration(3000).start();
         }
+    }
+
+    /** Testing only, from adb (--es date 2027-12-25, or today): the day the greeting believes it is. */
+    private static int[] testDay;
+    private static int partyDay = -1;
+    private static long partyAt;
+    private static final long PARTY_AGAIN_MS = 3_600_000;
+    private Confetti confetti;
+    private Runnable startConfetti = () -> { };
+
+    /**
+     * Confetti over Home all day on a special day (owner's choice, 1 January 2027), while Home is on
+     * screen; colours null on any other day. It starts thick when Home first shows that day, then at
+     * most once an hour, and falls gently the rest of the time.
+     */
+    private void celebrate(int[] colours, int day) {
+        if (colours == null || !partyRoom()) { stopConfetti(); return; }
+        if (confetti != null && java.util.Arrays.equals(confetti.colours, colours)) return; // falling already
+        stopConfetti();
+        handler.removeCallbacks(startConfetti);
+        startConfetti = () -> { // once Home itself is drawn
+            if (!partyRoom() || confetti != null || !(ui.getParent() instanceof FrameLayout)) return;
+            long now = android.os.SystemClock.elapsedRealtime();
+            boolean burst = day != partyDay || now - partyAt >= PARTY_AGAIN_MS;
+            if (burst) { partyDay = day; partyAt = now; }
+            confetti = new Confetti(this, colours, getResources().getDisplayMetrics().density, burst);
+            ((FrameLayout) ui.getParent()).addView(confetti, new FrameLayout.LayoutParams(-1, -1));
+        };
+        handler.postDelayed(startConfetti, 1200);
+    }
+
+    /** Home itself is on screen: no slideshow, and no menu the confetti would fall over. */
+    private boolean partyRoom() {
+        return resumed && !ambient && appsPanel.getVisibility() != View.VISIBLE && control.getVisibility() != View.VISIBLE;
+    }
+
+    private void stopConfetti() {
+        handler.removeCallbacks(startConfetti);
+        if (confetti != null) confetti.remove();
+        confetti = null;
     }
 
     /**
@@ -3006,7 +3353,7 @@ public class HomeActivity extends Activity {
         if (android.os.Build.VERSION.SDK_INT >= 29) headline.getPaint().setWordSpacing(headline.getTextSize() * 0.07f);
     }
 
-    private static final float MAX_HEAD = 84, MIN_HEAD = 52;
+    private static final float MAX_HEAD = 84, MIN_HEAD = 46; // the least fits "Happy Independence Day,"
 
     private void loadWeather() {
         weatherAt = System.currentTimeMillis();

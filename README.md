@@ -68,8 +68,41 @@ remote**, then **Make a new code**. Every phone is disconnected until it is type
   photos left as they are, a touch of warmth), a lighter warm shade sits only
   behind the words and is gone three quarters of the way across, the words get a
   soft shadow, the top-bar buttons are light chips with dark icons (dark when
-  selected), and the app cards are warm white with their artwork set in. By night
-  the photo fades into a dark veil and the cards take their apps' colours. The top-bar button
+  selected), and the app cards and the music card are frosted glass (owner's choice,
+  31 December 2026; an app card's banner runs edge to edge along its bottom as at night,
+  its top colour fading up into the glass in the gap under the words and never under
+  them, `bannerFade`): the photo behind each card, blurred, under a warm milk on the
+  music card or in the banner's colour on an app card (below), with a line of light
+  along the top edge (`Glass`). Live blur is far too much
+  for this TV's graphics chip, so each photo is blurred once, small (`frostOf`: an eighth of
+  the screen, three box-blur passes, about 18 dp soft), and each card draws the part behind
+  it through a colour filter that folds the milk in (one textured pass and the rim, twice
+  while the photos cross-fade). The milk is
+  set per card from the darkest spot behind it, just enough for luminance 0.6 there and
+  never under 35%, so the faintest words (72% ink) keep 4.5:1, on a card sitting back too
+  (`GlassMath`, checked on the PC). Over a dark photo that milk hid the photo (a flat
+  pale grey card), so there the glass turns dark instead (owner's choice, 31 December
+  2026): a warm smoke (the day ink's near-black; on the music card touched by the cover)
+  set from the brightest spot behind it, just enough for luminance 0.09 there and never
+  under 40%, with white words, the faint ones at 78%, which keep 4.5:1 on a card sitting
+  back too. The music card takes whichever needs less, by more than 0.05 so mid tones keep
+  the light glass (`GlassMath.dark`); its words, line, buttons and hairline follow the
+  glass and cross-fade with the photo (`inkGlass`). The app cards instead take their
+  banner's colour, as at night (owner's choice, 31 December 2026: the photo's own colour
+  beside a banner's, red lockers beside Prime Video's blue, looked muddy): the photo's
+  light and shade under the card drawn in two tones of the banner's top colour, one
+  colour-matrix pass (`Glass.toned`, `GlassMath.bannerTones`; the filter is kept per
+  photo, so the photo fade doesn't rebuild it every frame). Under white words the tones
+  run from a deep shade up to luminance 0.08 (saturated reds and blues keep less contrast
+  under white, so lower than the smoke's 0.09); under dark words from luminance 0.6 up
+  toward white. Light banners get dark words and dark ones white, as at night
+  (`GlassMath.lightBanner`: gamma-encoded weights over 0.45, so a sky blue or a mid green
+  counts as light). GlassTest sweeps every banner colour in steps of 15 and checks the
+  faintest words keep 4.5:1 anywhere between the two tones, sitting back too (it prints
+  the closest: 4.66, a mid green under dark ink). A sliding card's glass is lined up with where it comes
+  to rest, so it lands exactly in place; the glass fades to the next photo with the photo
+  (a card mid-slide is left as its picture and drawn anew when it lands).
+  By night the photo fades into a dark veil and the cards take their apps' colours. The top-bar button
   after TV inputs steps through Automatic (half circle), Always light (sun) and
   Always dark (moon); pref `look_mode`, default automatic. The shade behind the
   words is set per photo so the text keeps WCAG contrast: 4.5:1 for small text,
@@ -81,8 +114,9 @@ remote**, then **Make a new code**. Every phone is disconnected until it is type
   the first ones come round again. They stack again on moving to the top bar, on Back
   or Home, or after 5 seconds without a press (`CARDS_CLOSE_MS`). OK on the pile opens
   the front app. A mouse opens them by moving over them and closes them by leaving;
-  its wheel steps through the apps. While a card is being moved it says its place. Each
-  card takes the colour of its app's banner, with white or dark text to suit.
+  its wheel steps through the apps. While a card is being moved it says its place. By
+  night each card takes the colour of its app's banner, with white or dark text to suit;
+  by day it is glass with the banner set in (see Light and dark).
   Hold OK on a card to move or remove it. Each card has one animator
   (`layoutCards`), so fast presses never leave a card half-moved.
   Apps installed later can be added once by package (`ADDED_LATER`; both TV Bro builds). `LABELS` renames a card when two apps share a name.
@@ -94,14 +128,38 @@ remote**, then **Make a new code**. Every phone is disconnected until it is type
   along the cover and the three buttons; Up goes back to the cards. OK on the cover
   opens the app at its own now-playing screen (the session's activity). Previous or
   next is dimmed and skipped when the app does not offer it. Home takes the cover's
-  colour: the card's glass and a wash rising from the bottom left (`glow`, in the
-  background layer) use a deep shade of it, dark enough (relative luminance 0.05 at
-  most) that the white words stay readable; a grey or black cover leaves Home as it
-  is. A paused song keeps its card for 15 minutes (`PAUSED_SHOW_MS`), then it is put
+  colour: by night the card's glass and a wash rising from the bottom left (`glow`, in
+  the background layer) use a deep shade of it, dark enough (relative luminance 0.05 at
+  most) that the white words stay readable; by day the wash does the same and the
+  glass's milk takes 12% of the cover's colour (its smoke the night glass's deep
+  shade), though the glass shows the photo without the wash. A grey or black cover
+  leaves Home as it is. A paused song keeps its card for 15 minutes (`PAUSED_SHOW_MS`), then it is put
   away until the music plays again. Only music and Apple TV show it (owner's choice,
   31 December 2026): the apps in `MUSIC_APPS`, any app Android files as an audio app, and
-  `APPLE_TV`; other video apps never do (`showsOnHome`). Needs the media listener
-  allowed (`install.ps1`).
+  `APPLE_TV`; other video apps never do (`MediaListener.showsOnHome`). Needs the media
+  listener allowed (`install.ps1`). The cover is square and as tall as the words beside it,
+  so the glass shows the same 14 dp above, below and to its left, and its corners (12 dp)
+  curve round the same centres as the card's (26 dp less the 14 dp gap); the amber ring
+  follows them, its radius set so the stroke's outer edge matches the cover's corner
+  (`buildHomeNow`, sized in its `onMeasure`). Spotify sends a 300 px cover;
+  drawn straight into the box, the graphics chip shrank it in one step that skips pixels
+  (jagged lettering, blocky shadows). It is now cropped square, halved while it is at
+  least twice the size, then shrunk by area, each new pixel the average of exactly the pixels it
+  covers (`Shrink`, checked on the PC), to the size it shows at, 8% larger for the selected
+  zoom (`sharpCover`), once per song. A hairline edge keeps dark covers off the night glass,
+  and a new song's cover fades in over the last in a quarter second (`showCover`).
+- **Music comes back after the internet does** (owner's choice, 31 December 2026): the
+  router's internet sometimes stalls for minutes; Spotify runs out of data, stops, and
+  never starts again by itself (seen in the TV's logs: data dwindling, "suspected data
+  stall", then the router dropping the TV). When a music app or Apple TV stops, Lounge
+  asks the internet (`https://www.google.com/generate_204`; this TV has Android's own
+  check off). If there is no answer, it asks again every 5 seconds and presses play once
+  the internet is back. Never when the screen is off, never for a stop within 5 seconds
+  of a key press on the remote or the phone page, and cancelled by any key press after
+  the stop (the owner is then in charge: they may have paused, or moved to another app or
+  input). The stop must be under 5 minutes old; at most 3 restarts per app in 15
+  minutes. Rules in `AutoResume` (checked on the PC: `tools\test-units.ps1`), fed
+  by `MediaListener`, which stays bound whatever is on screen. Logged as `auto-resume:`.
 - **Home button:** opens this screen. Hold it for Control Centre.
 - **Power button** (Hisense remote; `key.xml` maps it to F12): a menu with Standby
   and Restart (`PowerMenu`). There is no Power off: after a full power-off, and after
@@ -159,7 +217,19 @@ remote**, then **Make a new code**. Every phone is disconnected until it is type
   name makes it smaller (`setHeadline`).
 - **Birthday:** set on the phone page (day and month only, pref `birthday` as
   `MM-DD`, endpoint `/settings?birthday=`). On that day the greeting reads "Happy
-  birthday".
+  birthday", with confetti.
+- **Special days:** `Holidays` works out the greeting for any year, so there is no list to
+  update: New Year, Valentine's Day, Mother's Day (Mothering Sunday), Good Friday, Easter,
+  Workers' Day, Children's Day, Democracy Day, Father's Day, Independence Day, Christmas,
+  Boxing Day, New Year's Eve, both Eids and Maulud. The Islamic days come from Android's
+  Umm al-Qura calendar (to 2077) and show for two days each, because Nigeria goes by the
+  moon. One-off holidays the government declares are not known. Confetti (`Confetti`, every
+  day but Good Friday) falls all day while Home is on screen (owner's choice, 1 January
+  2027): thick when Home first shows that day and at most once an hour, gentle otherwise.
+  It has a half-size surface of its own, so Home is not redrawn for it, and stops while
+  All apps, Control or the slideshow shows. Other days greet by the hour: morning from 5:00, afternoon from 12:00,
+  evening from 17:00, night from midnight. Test with `--es date 2027-12-25` on the
+  `am start` below, then `--es date today`.
 - **Testing the look:** `am start -n tv.lounge.home/.HomeActivity --es look day`
   (or `night`, or `auto`) forces light or dark until the app restarts.
 - **Screensaver:** built but switched off (`SCREENSAVER = false` in
@@ -241,7 +311,7 @@ Needs the Android tools in `%LOCALAPPDATA%\Android` (JDK 17, SDK platform 34,
 build-tools 34.0.0, platform-tools). No Gradle.
 
     powershell -ExecutionPolicy Bypass -File probe.ps1 -Tv <tv-ip>     # checks the TV fits; changes nothing
-    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 143 -VersionName 5.1.13   # the current build; raise both
+    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 154 -VersionName 5.1.24   # the current build; raise both
     powershell -ExecutionPolicy Bypass -File install.ps1 -Tv <tv-ip>
     powershell -ExecutionPolicy Bypass -File tune.ps1 -Tv <tv-ip>      # keep-alive for Spotify, animations 0.5, compile apps
 

@@ -214,11 +214,13 @@ public class KeyService extends AccessibilityService {
             // that the TV's own input screen opens normally when chosen).
             bootTv = false;
             openAfterPowerOn();
-        } else if (STOCK_TV.contentEquals(pkg) && SystemClock.uptimeMillis() - homeAt < LEAK_MS) {
+        } else if (STOCK_TV.contentEquals(pkg) && SystemClock.uptimeMillis() - homeAt
+                < (name.endsWith(".TvSettingActivity") ? LEAK_SCREEN_MS : LEAK_MS)) {
             // The Home press leaked to the firmware: when the TV is short of memory (music
             // playing) this app can answer the key too late, Android then hands it on and the
             // firmware opens the last input on top of Home. Undo that: Android back on screen,
             // then Home.
+            android.util.Log.i("Lounge", "home leak: input screen " + (SystemClock.uptimeMillis() - homeAt) + " ms after Home, undone");
             homeAt = 0;
             undoInput();
             open(this, false);
@@ -249,6 +251,12 @@ public class KeyService extends AccessibilityService {
 
     /** How long after our Home press the firmware's input screen counts as a leaked press. */
     static final long LEAK_MS = 3000; // the leaked screen came 0.6 to 1 s after the press
+    /**
+     * The same for the full input screen itself, which nobody opens by hand here (Sources opens
+     * Lounge's own list). With an app still starting it can take many seconds to appear: on
+     * 31 December 2026 one stayed up for 16 s until Home was pressed again.
+     */
+    static final long LEAK_SCREEN_MS = 12_000;
     private volatile long homeAt;
 
     /** Switches the TV back to Android's own source after the firmware opened an input. */
