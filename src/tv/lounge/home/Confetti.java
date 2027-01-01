@@ -38,7 +38,9 @@ final class Confetti extends SurfaceView implements SurfaceHolder.Callback {
     private final float[] x = new float[BURST], speed = new float[BURST],
             sway = new float[BURST], phase = new float[BURST], spin = new float[BURST], size = new float[BURST];
     private final int[] colour = new int[BURST];
-    private final long began = SystemClock.uptimeMillis();
+    private volatile long began = SystemClock.uptimeMillis(); // moved on by each time spent hidden
+    private volatile boolean hidden;
+    private long hiddenAt;
     private volatile Thread drawing;
 
     /** burst: begin with a thick fall before the steady one. */
@@ -72,7 +74,30 @@ final class Confetti extends SurfaceView implements SurfaceHolder.Callback {
         if (w > 0 && h > 0) getHolder().setFixedSize(w / SCALE, h / SCALE);
     }
 
+    /**
+     * Out of the way while the cards move (its full-screen layer made their frames 45 ms instead of
+     * 32), then on again from the same spot. Only the layer is hidden: taking the view out would
+     * lay the whole window out again, just as the first card starts to slide.
+     */
+    void hide(boolean hide) {
+        if (hide == hidden) return;
+        long now = SystemClock.uptimeMillis();
+        if (hide) hiddenAt = now; else began += now - hiddenAt;
+        hidden = hide;
+        showLayer();
+    }
+
+    private void showLayer() {
+        if (android.os.Build.VERSION.SDK_INT < 29) return; // there it only stands still
+        android.view.SurfaceControl sc = getSurfaceControl();
+        if (sc == null || !sc.isValid()) return;
+        try (android.view.SurfaceControl.Transaction t = new android.view.SurfaceControl.Transaction()) {
+            t.setVisibility(sc, !hidden).apply();
+        }
+    }
+
     @Override public void surfaceCreated(SurfaceHolder holder) {
+        if (hidden) showLayer(); // a new layer starts out shown
         Thread t = new Thread(() -> fall(holder.getSurface()), "confetti");
         t.setPriority(Thread.MIN_PRIORITY + 1);
         drawing = t;
@@ -93,6 +118,10 @@ final class Confetti extends SurfaceView implements SurfaceHolder.Callback {
         Paint paint = new Paint();
         int failed = 0; // in a row
         while (drawing == Thread.currentThread() && surface.isValid()) {
+            if (hidden) {
+                try { Thread.sleep(50); } catch (InterruptedException e) { return; }
+                continue;
+            }
             long now = SystemClock.uptimeMillis();
             try {
                 Canvas c = surface.lockCanvas(null);

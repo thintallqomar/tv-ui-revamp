@@ -227,7 +227,8 @@ remote**, then **Make a new code**. Every phone is disconnected until it is type
   day but Good Friday) falls all day while Home is on screen (owner's choice, 1 January
   2027): thick when Home first shows that day and at most once an hour, gentle otherwise.
   It has a half-size surface of its own, so Home is not redrawn for it, and stops while
-  All apps, Control or the slideshow shows. Other days greet by the hour: morning from 5:00, afternoon from 12:00,
+  All apps, Control or the slideshow shows. It hides while the owner moves through the
+  cards (their choice: it made those frames 45 ms instead of 32) and goes on 1.5 s later. Other days greet by the hour: morning from 5:00, afternoon from 12:00,
   evening from 17:00, night from midnight. Test with `--es date 2027-12-25` on the
   `am start` below, then `--es date today`.
 - **Testing the look:** `am start -n tv.lounge.home/.HomeActivity --es look day`
@@ -275,7 +276,11 @@ remote**, then **Make a new code**. Every phone is disconnected until it is type
   flash, no slide). They now sit in one hardware layer (redrawn only when the
   photo or veil changes), each card is a hardware layer while it slides, the
   window background is off, and the photo's slow zoom (`DRIFT`) is off. About
-  48 ms a frame now; measure with `dumpsys gfxinfo tv.lounge.home`. The now-playing
+  48 ms a frame now; measure with `dumpsys gfxinfo tv.lounge.home`. By day the soft
+  shadows of the words over the photo were blurred again every frame; the greeting and
+  the box on the right are now part of the background layer, and each block of words is
+  a layer (`onePicture`): 53 ms a frame by day became 34 (night: 29), timed with
+  `--ei slide 12`, which steps along the cards by itself. The now-playing
   wash is in that layer too, so it costs nothing while the cards move; the card's
   progress line moves by scaling only, about one 25 ms frame a second while music plays.
 - `ADB` key events (`input keyevent HOME`) skip accessibility services, so they
@@ -311,7 +316,7 @@ Needs the Android tools in `%LOCALAPPDATA%\Android` (JDK 17, SDK platform 34,
 build-tools 34.0.0, platform-tools). No Gradle.
 
     powershell -ExecutionPolicy Bypass -File probe.ps1 -Tv <tv-ip>     # checks the TV fits; changes nothing
-    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 154 -VersionName 5.1.24   # the current build; raise both
+    powershell -ExecutionPolicy Bypass -File build.ps1 -VersionCode 161 -VersionName 5.1.27   # the current build; raise both
     powershell -ExecutionPolicy Bypass -File install.ps1 -Tv <tv-ip>
     powershell -ExecutionPolicy Bypass -File tune.ps1 -Tv <tv-ip>      # keep-alive for Spotify, animations 0.5, compile apps
 

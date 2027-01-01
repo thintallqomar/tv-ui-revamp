@@ -296,6 +296,7 @@ public class HomeActivity extends Activity {
 
     // Content
     private FrameLayout ui;
+    private FrameLayout words; // the greeting and the box on the right, in the background layer
     private LinearLayout navRow;
     private FrameLayout cardsRow;
     private int currentCard;
@@ -512,6 +513,7 @@ public class HomeActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (getIntent() != null) readable(getIntent());
         if (!isUnlocked(this)) { waitForUnlock(); return; }
         prefs = getSharedPreferences("home", MODE_PRIVATE);
         final boolean freshStart = android.os.SystemClock.elapsedRealtime() < 180_000;
@@ -677,9 +679,15 @@ public class HomeActivity extends Activity {
         try { unregisterReceiver(packagesChanged); } catch (IllegalArgumentException ignored) { }
     }
 
+    /** Any app can open Home: extras holding a class this app doesn't have throw when first read, so those are dropped here. */
+    private static void readable(Intent intent) {
+        try { intent.hasExtra(""); } catch (RuntimeException e) { intent.replaceExtras((android.os.Bundle) null); }
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        readable(intent);
         // Black after a power-on that went back to an input: every way to Home (the remote's
         // Home, Back on the input screen) arrives here, so build Home now.
         if (resumingInput) { resumingInput = false; TvActivity.homeWanted = true; stopWaiting(); return; }
@@ -691,12 +699,17 @@ public class HomeActivity extends Activity {
         }
         if (intent.hasExtra("date")) { // testing only, from adb
             String[] p = String.valueOf(intent.getStringExtra("date")).split("-");
-            testDay = p.length == 3 ? new int[]{Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2])} : null;
+            try { testDay = p.length == 3 ? new int[]{Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2])} : null; }
+            catch (NumberFormatException e) { testDay = null; } // any app can send this: never a crash
             partyDay = -1;
             updateTime(); // onResume, just after, starts the confetti
             return;
         }
         if (intent.hasExtra("photo")) { stepSlide(1); return; } // testing only, from adb: the next photo
+        if (intent.hasExtra("slide")) { // testing only, from adb: steps along the cards by itself, to time them
+            slideTest(Math.min(50, intent.getIntExtra("slide", 0)), 2500); // any app can send this: never for long
+            return;
+        }
         if (intent.hasExtra(EXTRA_LOOK)) { // testing only, from adb
             String l = intent.getStringExtra(EXTRA_LOOK);
             testLook = "day".equals(l) ? Boolean.TRUE : "night".equals(l) ? Boolean.FALSE : null;
@@ -834,6 +847,10 @@ public class HomeActivity extends Activity {
         root.addView(glow, new FrameLayout.LayoutParams(-1, -1));
         glowTo = 0;
         applyVeil(veilNow);
+        // The greeting and the box on the right never move, so they are part of that one picture too.
+        words = new FrameLayout(this);
+        words.setClipChildren(false);
+        root.addView(words, new FrameLayout.LayoutParams(-1, -1));
         root = backdropHolder; // everything from here on sits above the background layer
         root.addView(buildLock(), new FrameLayout.LayoutParams(-1, -1));
 
@@ -907,7 +924,8 @@ public class HomeActivity extends Activity {
         FrameLayout.LayoutParams leftLp = new FrameLayout.LayoutParams((int) (screenW * 0.46f), -2, Gravity.TOP | Gravity.START);
         leftLp.topMargin = dp(148);
         leftLp.leftMargin = side;
-        content.addView(left, leftLp);
+        onePicture(left, leftLp, wordRoom());
+        words.addView(left, leftLp);
         leftCol = left;
 
         // Bottom left: weather (placed below, with the music card).
@@ -930,7 +948,9 @@ public class HomeActivity extends Activity {
 
         // Bottom right: scan to send photos.
         qrBoxView = buildQrBox();
-        content.addView(qrBoxView, qrParams());
+        FrameLayout.LayoutParams qlp = qrParams();
+        onePicture(qrBoxView, qlp, wordRoom());
+        words.addView(qrBoxView, qlp);
 
         // Bottom left: the weather and, while something plays, the music card beside it. The
         // row goes in after the box on the right, so that box is measured first (homeNowWidth).
@@ -939,7 +959,9 @@ public class HomeActivity extends Activity {
         bottomRow.setGravity(Gravity.BOTTOM);
         bottomRow.setClipChildren(false);
         bottomRow.setClipToPadding(false);
-        bottomRow.addView(weatherBox, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+        onePicture(weatherBox, blp, wordRoom());
+        bottomRow.addView(weatherBox, blp);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-2, -2);
         mlp.leftMargin = dp(36);
         bottomRow.addView(buildHomeNow(), mlp);
@@ -955,6 +977,28 @@ public class HomeActivity extends Activity {
         root.addView(buildApps(), new FrameLayout.LayoutParams(-1, -1));
         root.addView(buildControl(), new FrameLayout.LayoutParams(dp(380), -1, Gravity.END));
         return root;
+    }
+
+    /**
+     * By day the words over the photo have soft shadows (text), and this TV's graphics chip blurred
+     * them all again for every frame while the cards slid: 53 ms a frame, 34 with this and the
+     * greeting in the background's picture (1 January 2027). So each block of words is drawn once
+     * into a layer and reused as a picture until it changes. A layer ends at its view's edges, so the block gets p more on every side for its
+     * shadows, taken off its margins (lp): the words stay where they were. With p 0 (night, no
+     * shadows) it is left as it was.
+     */
+    private void onePicture(View v, ViewGroup.MarginLayoutParams lp, int p) {
+        if (p == 0) return;
+        v.setPadding(v.getPaddingLeft() + p, v.getPaddingTop() + p, v.getPaddingRight() + p, v.getPaddingBottom() + p);
+        lp.setMargins(lp.leftMargin - p, lp.topMargin - p, lp.rightMargin - p, lp.bottomMargin - p);
+        if (lp.width > 0) lp.width += 2 * p;
+        if (lp.height > 0) lp.height += 2 * p;
+        v.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+    }
+
+    /** The room round a block of words for its shadows by day (the greeting's, the widest, reaches 43 pixels); none at night. */
+    private int wordRoom() {
+        return dayLook ? dp(30) : 0;
     }
 
     // ================================================================== slideshow face
@@ -1391,9 +1435,10 @@ public class HomeActivity extends Activity {
      * buttons need.
      */
     private int homeNowWidth() {
-        int left = side + weatherBox.getMeasuredWidth() + dp(36);
+        int room = 2 * wordRoom(); // in the boxes' widths, but taken off their margins
+        int left = side + weatherBox.getMeasuredWidth() - room + dp(36);
         int right = qrBoxView == null || qrBoxView.getVisibility() == View.GONE ? screenW - side
-                : screenW - side - qrBoxView.getMeasuredWidth() - dp(36);
+                : screenW - side - qrBoxView.getMeasuredWidth() + room - dp(36);
         right = Math.min(right, (int) (screenW * 0.55f) - dp(24));
         return Math.max(dp(340), Math.min(dp(400), right - left));
     }
@@ -2053,6 +2098,7 @@ public class HomeActivity extends Activity {
         blurb.setMaxLines(2);
         blurb.setLineSpacing(0, 1.15f);
         blurb.setPadding(0, dp(8), 0, 0);
+        if (day) for (TextView t : new TextView[]{title, blurb}) t.setShadowLayer(0, 0, 0, 0); // on the card's own glass, not the photo
         words.addView(title);
         words.addView(blurb);
         card.addView(words, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
@@ -2169,7 +2215,7 @@ public class HomeActivity extends Activity {
         if (open) closeCardsLater(); else handler.removeCallbacks(closeCards);
         if (open == cardsOpen) return;
         cardsOpen = open;
-        if (open) openedAt = android.os.SystemClock.uptimeMillis();
+        if (open) { openedAt = android.os.SystemClock.uptimeMillis(); hushConfetti(); }
         layoutCards(currentCard, true);
     }
 
@@ -2330,9 +2376,27 @@ public class HomeActivity extends Activity {
         return cardsOpen ? k <= 1 || k < n - 1 && k <= 3 : k <= CARDS_UNDER;
     }
 
+    /** Testing only (--ei slide 12): after wait ms opens the cards and steps right `left` times, 300 ms apart, as quick presses would. */
+    private void slideTest(int left, long wait) {
+        handler.removeCallbacks(slideStep); // one test at a time
+        slideStep = () -> {
+            int n = favourites.size();
+            if (left <= 0 || n < 2 || !resumed || ambient) return;
+            setCardsOpen(true);
+            closeCardsLater();
+            cardsRow.getChildAt((currentCard + 1) % n).requestFocus();
+            slideTest(left - 1, 300);
+        };
+        handler.postDelayed(slideStep, wait);
+    }
+
+    private Runnable slideStep = () -> { };
+
     /** Brings card `index` to the front of the pile; the rest follow round the loop. */
     private void slideTo(int index) {
-        if (index >= 0 && index != currentCard) layoutCards(index, true);
+        if (index < 0 || index == currentCard) return;
+        hushConfetti();
+        layoutCards(index, true);
     }
 
     private boolean onCardKey(App app, int code, KeyEvent e) {
@@ -3168,7 +3232,7 @@ public class HomeActivity extends Activity {
         ambient = true;
         slide = 0;
         loadSlides(true); // switch to the screensaver album
-        for (View v : new View[]{ui, scrimSide, scrimBottom, scrimTop, glow}) v.animate().alpha(0f).setDuration(600).start();
+        for (View v : new View[]{ui, words, scrimSide, scrimBottom, scrimTop, glow}) v.animate().alpha(0f).setDuration(600).start();
         updateTime();
         updateLockWeather();
         showNowPlaying();
@@ -3189,7 +3253,7 @@ public class HomeActivity extends Activity {
         showHint.setAlpha(0f);
         lock.animate().cancel();
         lock.animate().alpha(0f).setStartDelay(0).setDuration(250).withEndAction(() -> lock.setVisibility(View.GONE)).start();
-        for (View v : new View[]{ui, scrimSide, scrimBottom, scrimTop, glow}) v.animate().alpha(1f).setDuration(300).start();
+        for (View v : new View[]{ui, words, scrimSide, scrimBottom, scrimTop, glow}) v.animate().alpha(1f).setDuration(300).start();
         slide = 0;
         loadSlides(true); // back to the wallpaper album
         handler.removeCallbacks(nextSlide);
@@ -3323,7 +3387,19 @@ public class HomeActivity extends Activity {
         return resumed && !ambient && appsPanel.getVisibility() != View.VISIBLE && control.getVisibility() != View.VISIBLE;
     }
 
+    /** The confetti keeps out of the way while the owner moves through the cards (their choice, 1 January 2027), and comes back this long after the last move. */
+    private static final long CONFETTI_BACK_MS = 1500;
+    private final Runnable confettiBack = () -> { if (confetti != null) confetti.hide(false); };
+
+    private void hushConfetti() {
+        if (confetti == null) return;
+        confetti.hide(true);
+        handler.removeCallbacks(confettiBack);
+        handler.postDelayed(confettiBack, CONFETTI_BACK_MS);
+    }
+
     private void stopConfetti() {
+        handler.removeCallbacks(confettiBack);
         handler.removeCallbacks(startConfetti);
         if (confetti != null) confetti.remove();
         confetti = null;
